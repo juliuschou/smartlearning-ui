@@ -3,7 +3,7 @@ import type { ApiError, ApiResponse } from "./types";
 
 /** Backend REST API base URL. Override with NEXT_PUBLIC_API_BASE when needed. */
 export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:3000/api/v1";
+  process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:3000";
 
 const UI_ORIGIN =
   typeof window !== "undefined" ? window.location.origin : "http://localhost:3001";
@@ -37,6 +37,10 @@ export type ApiRequestOptions = {
   signal?: AbortSignal;
   idempotencyKey?: string;
   auth?: ApiAuthMode;
+  /** Use a CSRF token returned by the API when its cookie is not readable here. */
+  csrfToken?: string;
+  /** Current Nest auth endpoints return plain JSON; other APIs use the standard envelope. */
+  responseFormat?: "envelope" | "plain";
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -70,6 +74,37 @@ function invalidResponseError(status: number): ApiRequestError {
     {
       code: "INTERNAL_ERROR",
       message: "伺服器回應格式錯誤。",
+      blocking: true,
+    },
+    status,
+  );
+}
+
+function plainResponseError(payload: unknown, status: number): ApiRequestError {
+  if (isRecord(payload)) {
+    const code = typeof payload.code === "string" ? payload.code : undefined;
+    const message = typeof payload.message === "string" ? payload.message : undefined;
+    if (code && message) {
+      return new ApiRequestError({ code, message, blocking: true }, status);
+    }
+  }
+
+  const codeByStatus: Record<number, string> = {
+    400: "REQUEST_INVALID",
+    401: "AUTHENTICATION_FAILED",
+    403: "REQUEST_REJECTED",
+    503: "SERVICE_UNAVAILABLE",
+  };
+  const messageByStatus: Record<number, string> = {
+    400: "請檢查輸入內容。",
+    401: "登入資訊無效或已逾時。",
+    403: "請求無法驗證，請重新載入後再試。",
+    503: "服務暫時無法使用，請稍後重試。",
+  };
+  return new ApiRequestError(
+    {
+      code: codeByStatus[status] ?? "INTERNAL_ERROR",
+      message: messageByStatus[status] ?? "發生未預期的錯誤。",
       blocking: true,
     },
     status,
@@ -113,7 +148,7 @@ export async function apiRequestWithStatus<T>(
   if (isMutation) {
     headers.Origin = UI_ORIGIN;
     if (auth.kind === "session") {
-      const csrfToken = getCsrfToken();
+      const csrfToken = options.csrfToken ?? getCsrfToken();
       if (csrfToken) headers[CSRF_HEADER_NAME] = csrfToken;
     }
   }
@@ -142,6 +177,22 @@ export async function apiRequestWithStatus<T>(
       },
       0,
     );
+  }
+
+  if (options.responseFormat === "plain") {
+    if (response.status === 204) {
+      return { data: undefined as T, status: response.status };
+    }
+
+    let plainPayload: unknown;
+    try {
+      plainPayload = await response.json();
+    } catch {
+      throw invalidResponseError(response.status);
+    }
+
+    if (!response.ok) throw plainResponseError(plainPayload, response.status);
+    return { data: plainPayload as T, status: response.status };
   }
 
   let payload: unknown;

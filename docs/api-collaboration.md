@@ -4,7 +4,7 @@
 
 這份文件說明前端與後端如何一起確認、記錄、實作及驗收 API 的新增與變更。流程以人工討論和審查為主；目前不包含自動產生 API 說明、程式碼或同步工作的工具。
 
-本專案前端已有共用 API 呼叫工具，但目前沒有在這個倉庫找到已確認的後端 API 說明或功能端點。因此，以下流程是協作約定的建議；實際負責人、規格存放位置和版本編號方式，請由團隊確認後採用。
+本專案前端已有共用 API 呼叫工具；配對的 NestJS backend 以 Swagger decorators 動態產生 OpenAPI，權威規格位於 backend `/openapi.json`／`docs/openapi.md`。以下流程仍是協作約定；版本編號及負責人由團隊確認。
 
 ## 分工原則
 
@@ -91,9 +91,10 @@ API 說明應有一個雙方都找得到的權威版本。若說明存放在後�
 
 以下是目前前端程式的實作情況，可作為協商 API 說明時的參考；除非前後端已確認，不能只因前端如此實作，就視為後端已承諾相同規格。
 
-- `lib/api/client.ts` 集中處理 HTTP 請求、登入 Cookie、變更資料時的 CSRF 標頭、錯誤整理及回覆資料拆封。
-- `lib/api/types.ts` 定義前端目前使用的成功／錯誤回覆格式，包含 `data`、`error`、`meta.schemaVersion`、`meta.requestId` 等欄位。
-- `test/api-client.test.ts` 是共用請求工具的測試範例，不代表每個功能 API 都已經有測試。
+- `lib/api/client.ts` 集中處理 HTTP 請求、登入 Cookie、變更資料時的 CSRF 標頭、錯誤整理及回覆資料拆封。預設 base URL 是 backend origin（目前 auth controller 沒有 `/api/v1` 全域前綴）；部署或測試可用 `NEXT_PUBLIC_API_BASE` 覆寫。
+- 標準 API 回覆採 `data`、`error`、`meta.schemaVersion`、`meta.requestId` envelope；現有 Nest auth controller 回傳 raw JSON，因此需在 `apiRequest` 明確使用 `responseFormat: "plain"`，勿假設兩種 wire format 相同。
+- 前端 Auth endpoint 封裝位於 `lib/api/auth.ts`，按 backend OpenAPI 提供 CSRF、登入、登出、Session 驗證、本人資料讀取／更新、密碼變更、忘記密碼請求及一次性 token 密碼重設共九個操作。Auth 回覆為 raw JSON（登出／密碼變更／重設為 204），不使用標準 envelope；變更操作由 `lib/api/client.ts` 加上 `Origin` 與 `X-CSRF-Token`，session cookie 透過 `credentials: "include"` 傳送。Auth service 的所有變更操作會先呼叫 `/auth/csrf`，並將回傳的 token 明確傳給共用 client；因此不依賴前端 JavaScript 能讀取 backend host-only CSRF cookie。忘記密碼請求回覆不揭露帳號是否存在；實際寄送仍取決於 backend outbox migration 與部署設定。Email 變更驗證 API 尚未提供。
+- `test/api-client.test.ts` 驗證共用傳輸行為；`test/auth-api.test.ts` 驗證 Auth service 的九個 endpoint 與 request shape。其他功能 API 仍須各自補足適合的 service／呼叫測試。
 
 如需調整共用請求工具的行為，應另外確認對其他 API 呼叫的影響；單一功能的資料欄位變動通常應在該功能的型別與呼叫處理，不要因此不必要地改動共用工具。
 

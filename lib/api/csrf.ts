@@ -1,4 +1,4 @@
-export const CSRF_COOKIE_NAME = "__Host-csrf";
+export const CSRF_COOKIE_NAME = "sl_csrf";
 export const CSRF_HEADER_NAME = "X-CSRF-Token";
 
 /** Returns the browser CSRF cookie value, or null when unavailable. */

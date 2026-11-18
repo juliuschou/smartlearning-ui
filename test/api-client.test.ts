@@ -13,7 +13,7 @@ vi.mock("@/lib/api/csrf", () => ({
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  document.cookie = "__Host-csrf=; Max-Age=0; path=/";
+  document.cookie = "sl_csrf=; Max-Age=0; path=/";
 });
 
 function response(body: unknown, status = 200): Response {
@@ -50,7 +50,7 @@ describe("API client", () => {
   });
 
   it("sends JSON requests with cookies and mutation protection headers", async () => {
-    document.cookie = "__Host-csrf=test-token; path=/";
+    document.cookie = "sl_csrf=test-token; path=/";
     const fetchMock = vi.fn().mockResolvedValue(response(success({ ok: true }), 201));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -73,6 +73,22 @@ describe("API client", () => {
       Origin: window.location.origin,
       "X-CSRF-Token": "test-token",
       "Idempotency-Key": "once-only",
+    });
+  });
+
+  it("prefers an explicitly supplied CSRF token over the cookie fallback", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(success({ ok: true })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiRequest("/auth/login", {
+      method: "POST",
+      csrfToken: "token-from-csrf-response",
+      responseFormat: "plain",
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).toMatchObject({
+      "X-CSRF-Token": "token-from-csrf-response",
     });
   });
 
@@ -162,6 +178,57 @@ describe("API client", () => {
     await expect(apiRequest("/courses")).rejects.toMatchObject({
       code: "INTERNAL_ERROR",
       status: 502,
+    });
+  });
+
+  it("reads raw Nest auth responses for 202 and accepts no-content responses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn()
+        .mockResolvedValueOnce(response({ authenticated: true }))
+        .mockResolvedValueOnce(
+          response({ message: "If the account is eligible, instructions will be sent." }, 202),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 })),
+    );
+
+    await expect(
+      apiRequest<{ authenticated: boolean }>("/auth/login-session", {
+        responseFormat: "plain",
+      }),
+    ).resolves.toEqual({ authenticated: true });
+    await expect(
+      apiRequest<{ message: string }>("/auth/password/forgot", {
+        method: "POST",
+        body: { email: "teacher@example.test" },
+        responseFormat: "plain",
+      }),
+    ).resolves.toEqual({ message: "If the account is eligible, instructions will be sent." });
+    await expect(
+      apiRequest<void>("/auth/logout", {
+        method: "POST",
+        responseFormat: "plain",
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("normalizes raw Nest authentication errors without requiring an envelope", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          { code: "AUTHENTICATION_FAILED", message: "Invalid credentials." },
+          401,
+        ),
+      ),
+    );
+
+    await expect(
+      apiRequest("/auth/login", { method: "POST", responseFormat: "plain" }),
+    ).rejects.toMatchObject({
+      name: "ApiRequestError",
+      code: "AUTHENTICATION_FAILED",
+      status: 401,
     });
   });
 

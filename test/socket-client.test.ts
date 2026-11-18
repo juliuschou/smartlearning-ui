@@ -119,7 +119,7 @@ describe("Socket.IO client wrapper", () => {
 
     expect(ioMock).toHaveBeenCalledWith(
       new URL(
-        process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:3000/api/v1",
+        process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:3000",
         window.location.origin,
       ).origin,
       {

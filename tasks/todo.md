@@ -198,3 +198,68 @@
 - 實際執行 `npm run dev` 後，`http://127.0.0.1:3001/`、`/admin`、`/learner` 均回傳正確頁面標題與內容；驗證後已停止伺服器，3001 埠已釋放。
 - 首次檢查時，生成的 `.next/dev/types/validator.ts` 還引用先前已移除的 workspace 路徑，造成 typecheck/build 暫時失敗；重新驗證後兩項均通過。
 - `git diff --check`：通過。Next.js 自動建立根層 `AGENTS.md` 和 `CLAUDE.md`，一併保留其版本指引。
+
+
+# Task: 同步 Auth API service 與 OpenAPI 契約
+
+## Acceptance criteria
+- [x] 前端 Auth service 對應 OpenAPI 中全部九個操作及 DTO／狀態碼。
+- [x] 保留 CSRF、session cookie、raw JSON 與 204 語意；通用 envelope 預設不變。
+- [x] 不新增忘記／重設密碼 UI；文案不誤稱 API 不存在或郵件服務已啟用。
+- [x] 新增定向測試，並執行 typecheck、lint、build 與 diff 檢查。
+
+## Checklist
+- [x] 核對 backend OpenAPI 匯出契約及 Next.js 16 文件。
+- [x] 新增 Auth-specific service/types 並遷移現有 Auth 呼叫。
+- [x] 補測試並更新協作文件。
+- [x] 執行驗證、記錄結果及既有環境限制。
+
+## Working notes
+- OpenAPI source 為配套 backend NestJS Swagger decorators；auth endpoint 回應使用 raw JSON，變更端點需傳 CSRF，logout/password reset/password change 回 204。
+- Auth reset endpoints 已存在，但 email outbox 僅在 backend 所需 migration/config/secrets 部署完成時才會寄送；本次只同步 service，不增加 UI 流程。
+- 保留工作樹原有未提交修改與新增檔案；不提交 backend 的匯出產物。
+
+## Results
+- 新增 `lib/api/auth.ts`，以 endpoint-specific 型別及函式封裝 OpenAPI 的 9 個 Auth 操作；登入、登出、個資與密碼變更、忘記／重設密碼等 mutation 均先取得 `/auth/csrf` JSON token，明確交給共用 client 設定 `X-CSRF-Token`，不依賴前端讀取 backend host-only Cookie。管理端與登入頁改用 Auth service。
+- 更新登入頁與 M01 文件：後端已有忘記／重設密碼 API，但前端尚未提供操作流程；實際寄送仍依 backend outbox migration/config，未宣稱已部署可用。Email 變更驗證 API 尚不存在。
+- 配套 backend `npm run openapi:export`：PASS；匯出確認 Auth paths、request schemas、CSRF header、cookie security 及 200/202/204 等回應碼；未連線資料庫，未提交 generated `dist/`。
+- `npm test -- --run test/auth-api.test.ts test/auth-pages.test.tsx test/api-client.test.ts`：PASS，3 個測試檔／18 項測試通過；包含 202 raw response、204、Auth endpoint payload 與 CSRF header 驗證。僅有非阻擋 Vitest/Vite config loader 警告。
+- `npm run typecheck`、`npm run lint:check`、`npm run build`：均 PASS；build 產生 `/`、`/admin`、`/learner`、`/login` 等路由。
+- `git diff --check`：PASS。保留工作樹原有其他未提交修改；未執行資料庫、郵件寄送或瀏覽器整合測試。
+- CSRF 跨 origin 修正驗證：`npm test -- --run test/auth-api.test.ts test/api-client.test.ts` PASS（2 個測試檔／13 項測試）；`npm run typecheck`、`npm run lint:check` 均 PASS。Vitest 僅有非阻擋的 Vite `configLoader: 'native'` 相容性提示；未執行 build 或整合測試。
+
+
+# Task: 實作 M01 帳號與登入管理
+
+## Acceptance criteria
+- [x] 建立管理者／老師正式帳號登入與登出流程，沿用 backend cookie、CSRF 和現有會話驗證；學員入口保持獨立。
+- [x] 提供受保護的本人姓名／電話維護與密碼修改；只可操作本人允許欄位，修改密碼後撤銷所有 Session。
+- [x] Backend 沿用一般化登入失敗、不依錯誤次數鎖定；使用既有 30 分鐘閒置／24 小時絕對逾時及帳號有效狀態驗證。
+- [ ] **BLOCKED（需核定郵件服務）：**密碼重設與 Email 變更驗證（一次性／有效期限／不可枚舉／60 秒寄送限制）。尚未提供 provider/API/SMTP 規格，不可宣稱寄送已實作。
+- [x] Backend API 實作與 OpenAPI decorators/匯出規格同步；更新 OpenAPI 說明與現況不符處。
+
+## Checklist
+- [x] 盤點 backend schema、郵件服務、帳號管理及實際匯出 OpenAPI 契約。
+- [x] 閱讀 Next.js 16.3.1 auth/forms 文件；確認既有 API client 與 prototype 互動規則。
+- [x] 實作本人 profile/password backend flows、DTO/Swagger contract 與單元測試；郵件依賴流程保留為 BLOCKED。
+- [x] 實作 Next.js 登入／本人帳號 UI 與 UI 測試。
+- [x] 執行 backend/UI 定向測試、OpenAPI export、lint/typecheck/build；資料庫整合測試未執行，需另依隔離資料庫規則授權／驗證。
+
+## Risk & rollback
+- Risk: 中高；認證、Session 與個資。
+- Scope: `smartLearning-backend`、`smartLearning-ui`；文件原型僅供 UX 參考。
+- Rollback: 新增 endpoints/UI 可獨立撤回；不變更既有登入契約，不執行未獲授權的 migration 或共享 DB 操作。
+
+## Working notes
+- Backend 已有 CSRF、登入、登出、Session 驗證、Argon2 驗證及 session 撤銷 primitives；未找到個人資料、密碼修改／重設或 Email 驗證 endpoints。
+- `smartLearning-backend/tasks/todo.md` 有既存未提交的 Checkpoint B 工作；不得覆蓋、清理或重寫該檔。該專案指引禁止未授權 DB 變更，整合測試需先檢查實際呼叫鏈並授權。
+- OpenAPI 由 Nest Swagger decorators 動態產生；`docs/openapi.md` 目前「空 paths」說明可能過期，需透過匯出內容核實並同步更新。
+- Prototype `docs/智學互動平台/80_系統雛形` 是純 JS 記憶體互動示意，不可當成安全實作或直接沿用示範密碼。
+
+## Results
+- 前端新增 `/login` 與受保護 `/admin` 本人帳號畫面，改接 backend raw auth API；CSRF cookie 名稱同步為 `sl_csrf`，共用 API client 加入明確 `responseFormat: "plain"` 支援並將預設 API base 對齊目前無 `/api/v1` 前綴的 backend。
+- Backend 新增 `GET /auth/me`、`POST /auth/me/profile`、`POST /auth/password/change`；資料僅能以 guard 提供的本人帳號 ID 查改。密碼修改驗證目前密碼、採 Argon2 雜湊，並在同一 DB transaction 更新密碼及撤銷所有有效 Session；登入只接受有效 SYSTEM_ADMIN／TEACHER 角色。
+- OpenAPI decorators 已描述新增路徑；`npm run openapi:export` 通過，匯出規格確認包含上述三路徑。修正 backend `docs/openapi.md` 的「空 paths」過時描述，前端 API 協作文件補充實際 raw auth 契約。
+- Backend 驗證：定向 Jest 4 suites／20 tests PASS；`npm run typecheck` PASS、`npm run lint:check` PASS、`npm run build` PASS、`npm run openapi:export` PASS。
+- UI 驗證：定向 Vitest 3 files／23 tests PASS；`npm run typecheck` PASS、`npm run lint:check` PASS、`npm run build` PASS。Vitest 僅有既有 Vite config-loader deprecation warning。
+- 未執行資料庫整合測試、實際 Email 寄送或瀏覽器 E2E：backend 專案規則要求另行確認 disposable DB 測試環境授權；且目前沒有核定 Email provider/API/SMTP。忘記密碼／重設及 Email 變更驗證仍為 BLOCKED，UI 明確標示不可用，未宣稱寄送成功。

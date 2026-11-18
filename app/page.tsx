@@ -15,12 +15,12 @@ export default function HomePage() {
 
       <nav aria-label="選擇使用入口" className="grid gap-5 sm:grid-cols-2">
         <Link
-          href="/admin"
+          href="/login"
           className="rounded-lg border border-[var(--line)] bg-[var(--card)] p-7 transition-colors hover:border-[var(--ink)] hover:bg-white"
         >
           <span className="ui-heading block text-2xl font-semibold">管理端</span>
           <span className="mt-2 block text-sm text-[var(--grey)]">
-            進入管理端開發空殼
+            系統管理者與老師登入
           </span>
         </Link>
         <Link

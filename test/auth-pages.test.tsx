@@ -2,7 +2,15 @@ import { render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiRequestError, apiRequest } from "@/lib/api/client";
+import { ApiRequestError } from "@/lib/api/client";
+import {
+  changeOwnPassword,
+  getLoginSession,
+  getOwnProfile,
+  login,
+  logout,
+  updateOwnProfile,
+} from "@/lib/api/auth";
 import LoginPage from "@/app/login/page";
 import AdminPage from "@/app/admin/page";
 
@@ -15,39 +23,45 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
 
-vi.mock("@/lib/api/client", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@/lib/api/client")>();
-  return {
-    ...original,
-    apiRequest: vi.fn(),
-  };
-});
+vi.mock("@/lib/api/auth", () => ({
+  changeOwnPassword: vi.fn(),
+  getLoginSession: vi.fn(),
+  getOwnProfile: vi.fn(),
+  login: vi.fn(),
+  logout: vi.fn(),
+  updateOwnProfile: vi.fn(),
+}));
 
-const apiRequestMock = vi.mocked(apiRequest);
+const authMocks = {
+  changeOwnPassword: vi.mocked(changeOwnPassword),
+  getLoginSession: vi.mocked(getLoginSession),
+  getOwnProfile: vi.mocked(getOwnProfile),
+  login: vi.mocked(login),
+  logout: vi.mocked(logout),
+  updateOwnProfile: vi.mocked(updateOwnProfile),
+};
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
 beforeEach(() => {
-  apiRequestMock.mockReset();
+  vi.resetAllMocks();
 });
 
 describe("M01 login screen", () => {
   it("uses a generic message for every authentication failure", async () => {
     const user = userEvent.setup();
-    apiRequestMock
-      .mockResolvedValueOnce({ csrfToken: "preauth" } as never)
-      .mockRejectedValueOnce(
-        new ApiRequestError(
-          {
-            code: "AUTHENTICATION_FAILED",
-            message: "Email or password is incorrect.",
-            blocking: true,
-          },
-          401,
-        ),
-      );
+    authMocks.login.mockRejectedValue(
+      new ApiRequestError(
+        {
+          code: "AUTHENTICATION_FAILED",
+          message: "Email or password is incorrect.",
+          blocking: true,
+        },
+        401,
+      ),
+    );
     render(<LoginPage />);
 
     await user.type(screen.getByLabelText("Email（登入識別）"), "teacher@example.test");
@@ -58,22 +72,19 @@ describe("M01 login screen", () => {
       "Email 或密碼不正確，或帳號目前無法登入。",
     );
     expect(screen.queryByText("Email or password is incorrect.")).not.toBeInTheDocument();
-    expect(apiRequestMock).toHaveBeenNthCalledWith(1, "/auth/csrf", {
-      responseFormat: "plain",
-    });
-    expect(apiRequestMock).toHaveBeenNthCalledWith(2, "/auth/login", {
-      method: "POST",
-      body: { email: "teacher@example.test", password: "bad-password" },
-      responseFormat: "plain",
+    expect(authMocks.login).toHaveBeenCalledWith({
+      email: "teacher@example.test",
+      password: "bad-password",
     });
     expect(replace).not.toHaveBeenCalled();
   });
 
   it("navigates to the protected admin view after successful login", async () => {
     const user = userEvent.setup();
-    apiRequestMock
-      .mockResolvedValueOnce({ csrfToken: "preauth" } as never)
-      .mockResolvedValueOnce({ authenticated: true, csrfToken: "session-csrf" } as never);
+    authMocks.login.mockResolvedValue({
+      authenticated: true,
+      csrfToken: "session-csrf",
+    });
     render(<LoginPage />);
 
     await user.type(screen.getByLabelText("Email（登入識別）"), "teacher@example.test");
@@ -86,7 +97,7 @@ describe("M01 login screen", () => {
 
 describe("M01 protected account screen", () => {
   it("redirects to login when the backend rejects the session", async () => {
-    apiRequestMock.mockRejectedValue(
+    authMocks.getLoginSession.mockRejectedValue(
       new ApiRequestError(
         { code: "AUTHENTICATION_REQUIRED", message: "Required", blocking: true },
         401,
@@ -99,18 +110,17 @@ describe("M01 protected account screen", () => {
 
   it("loads only the authenticated profile and posts allowed self fields", async () => {
     const user = userEvent.setup();
-    apiRequestMock
-      .mockResolvedValueOnce({ authenticated: true } as never)
-      .mockResolvedValueOnce({
-        email: "teacher@example.test",
-        name: "王小明",
-        phone: null,
-      } as never)
-      .mockResolvedValueOnce({
-        email: "teacher@example.test",
-        name: "王小明",
-        phone: "+886912345678",
-      } as never);
+    authMocks.getLoginSession.mockResolvedValue({ authenticated: true });
+    authMocks.getOwnProfile.mockResolvedValue({
+      email: "teacher@example.test",
+      name: "王小明",
+      phone: null,
+    });
+    authMocks.updateOwnProfile.mockResolvedValue({
+      email: "teacher@example.test",
+      name: "王小明",
+      phone: "+886912345678",
+    });
     render(<AdminPage />);
 
     const phone = await screen.findByLabelText("聯絡電話");
@@ -118,10 +128,9 @@ describe("M01 protected account screen", () => {
     await user.click(screen.getByRole("button", { name: "儲存資料" }));
 
     await waitFor(() =>
-      expect(apiRequestMock).toHaveBeenNthCalledWith(3, "/auth/me/profile", {
-        method: "POST",
-        body: { name: "王小明", phone: "+886912345678" },
-        responseFormat: "plain",
+      expect(authMocks.updateOwnProfile).toHaveBeenCalledWith({
+        name: "王小明",
+        phone: "+886912345678",
       }),
     );
     expect(screen.getByText("本人資料已更新。")).toBeInTheDocument();
@@ -129,35 +138,30 @@ describe("M01 protected account screen", () => {
 
   it("revokes the current session through the backend before navigating away", async () => {
     const user = userEvent.setup();
-    apiRequestMock
-      .mockResolvedValueOnce({ authenticated: true } as never)
-      .mockResolvedValueOnce({
-        email: "teacher@example.test",
-        name: "王小明",
-        phone: null,
-      } as never)
-      .mockResolvedValueOnce(undefined as never);
+    authMocks.getLoginSession.mockResolvedValue({ authenticated: true });
+    authMocks.getOwnProfile.mockResolvedValue({
+      email: "teacher@example.test",
+      name: "王小明",
+      phone: null,
+    });
+    authMocks.logout.mockResolvedValue(undefined);
     render(<AdminPage />);
 
     await user.click(await screen.findByRole("button", { name: "登出" }));
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
-    expect(apiRequestMock).toHaveBeenNthCalledWith(3, "/auth/logout", {
-      method: "POST",
-      responseFormat: "plain",
-    });
+    expect(authMocks.logout).toHaveBeenCalledOnce();
   });
 
   it("clears password fields and explains session revocation after change", async () => {
     const user = userEvent.setup();
-    apiRequestMock
-      .mockResolvedValueOnce({ authenticated: true } as never)
-      .mockResolvedValueOnce({
-        email: "teacher@example.test",
-        name: "王小明",
-        phone: null,
-      } as never)
-      .mockResolvedValueOnce(undefined as never);
+    authMocks.getLoginSession.mockResolvedValue({ authenticated: true });
+    authMocks.getOwnProfile.mockResolvedValue({
+      email: "teacher@example.test",
+      name: "王小明",
+      phone: null,
+    });
+    authMocks.changeOwnPassword.mockResolvedValue(undefined);
     render(<AdminPage />);
 
     await screen.findByLabelText("目前密碼");
@@ -168,10 +172,9 @@ describe("M01 protected account screen", () => {
 
     expect(await screen.findByText(/所有登入 Session 已撤銷/)).toBeInTheDocument();
     expect(screen.queryByLabelText("目前密碼")).not.toBeInTheDocument();
-    expect(apiRequestMock).toHaveBeenNthCalledWith(3, "/auth/password/change", {
-      method: "POST",
-      body: { currentPassword: "old-password", newPassword: "new-password" },
-      responseFormat: "plain",
+    expect(authMocks.changeOwnPassword).toHaveBeenCalledWith({
+      currentPassword: "old-password",
+      newPassword: "new-password",
     });
   });
 });

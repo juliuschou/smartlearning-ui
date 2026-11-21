@@ -6,3 +6,10 @@
 - **Detection signal:** The user noticed that the plan omitted OpenAPI even though backend API contracts are generated from Nest Swagger decorators and are the shared frontend/backend source of truth.
 - **Prevention rule:** For backend endpoint work, inspect `docs/openapi.md` and the OpenAPI generation path; plan Swagger decorators, export, and schema/path review as explicit acceptance and verification tasks.
 - **Tripwire:** Before finalizing a backend API plan, confirm it names both the runtime controller/DTO changes and the generated OpenAPI verification command.
+
+## Reset bearer tokens must not be placed in query strings
+
+- **Failure mode:** A password-reset token was delivered in `?token=...`; client-side URL cleanup ran only after navigation, leaving the initial URL available to HTTP/proxy logs and referrer handling.
+- **Detection signal:** A bearer credential appears in a URL query parameter, even if the page later calls `history.replaceState`.
+- **Prevention rule:** Deliver one-time reset credentials in a URL fragment, which is excluded from the HTTP request target and referrer; parse it client-side, scrub the current history entry immediately, and keep the same token out of UI text, logs, and persistent storage.
+- **Tripwire:** Reset-link tests must assert the token is absent from `URL.search` and present only in `URL.hash`; frontend tests must assert fragment parsing, URL scrubbing, and rejection of query-token links.

@@ -11,6 +11,9 @@
 - [x] 修改密碼前端成功流程提交資料、清除密碼欄位並要求重新登入；mock 測試涵蓋成功提交（`app/admin/page.tsx`、`test/auth-pages.test.tsx`）。
 - [x] 帳號頁遇到未授權回應時導回登入頁；mock 測試涵蓋 401 導頁（`app/admin/page.tsx`、`test/auth-pages.test.tsx`）。
 - [x] 登入／API 客戶端對服務錯誤或網路失敗呈現可重試錯誤訊息；僅為前端錯誤處理，不代表真實依賴故障驗收（`app/login/page.tsx`、`lib/api/client.ts`、`test/api-client.test.ts`）。
+- [x] 提供忘記密碼請求與 token 重設頁，包含一致受理文案、欄位驗證、送出中狀態、錯誤恢復、成功後清除密碼；token 僅由 URL fragment 讀取並立即從歷史紀錄移除，不接受 query token。Vitest mock 測試覆蓋 UI 行為（`app/forgot-password/page.tsx`、`app/reset-password/page.tsx`、`test/auth-pages.test.tsx`）。此項不證明後端帳號枚舉防護、郵件投遞、token 一次性／期限或 Session 撤銷。
+- [x] 登入表單前端阻止少於 8 個字元的密碼送出（`app/login/page.tsx`、`test/auth-pages.test.tsx`）；後端仍為政策執行權威。
+- [x] **前端自動化驗證（2026-11-19）**：`npm test -- --run test/auth-pages.test.tsx test/auth-api.test.ts` 通過（2 個測試檔、15 項測試）；`npm run typecheck`、`npm run lint:check`、`npm run build`、`git diff --check` 均通過。測試執行時有 Vitest/Vite config loader 將 ESM 設定以 CommonJS 載入的相容性警告，未影響結果。此項僅記錄前端自動化證據，不代表 15 項功能情境、真實瀏覽器／Backend 整合或正式安全驗收通過。
 
 ## 一、功能情境
 
@@ -27,8 +30,7 @@
 
 ### M01-02 使用者登出
 
-- [ ] **5. 正常登出使 Session 失效** — 前端會呼叫登出 API 並導回登入頁；有 mock 測試。
-  **待驗：**伺服器撤銷該 Session，並以原憑證呼叫受保護 API 時遭拒；雛形只清除本分頁記憶體狀態。
+- [x] **5. 正常登出使 Session 失效** — 前端會呼叫登出 API 並導回登入頁；有 mock 測試。**Backend PostgreSQL integration PASS（2026-11-18）**：驗證登出後資料庫 Session 狀態為 `REVOKED`，同一原憑證後續 `/auth/login-session` 回應 401。此項僅證明該 Session 撤銷；跨裝置／全帳號 Session 撤銷仍依下方規格差異待確認及驗證。
 
 ### M01-03 修改密碼
 
@@ -44,26 +46,33 @@
 - [ ] **9. 忘記密碼請求不揭露帳號是否存在** — 雛形可示範一致受理訊息。
   **待驗：**前端已封裝忘記密碼 API service，但尚無使用者操作流程；需透過真實 API 比較存在／不存在、停用及無驗證管道帳號的回應，包含回應內容與可觀察時序，並確認不建立可用重設憑證。
 
+### M01-04 忘記密碼（續）
+
+- [ ] **10. 密碼重設郵件投遞失敗可安全重試** — 雛形只模擬逾期／重用，不能模擬郵件佇列或投遞。
+  **待驗：**在隔離的郵件測試環境使投遞暫時失敗；公開回覆與一般受理一致，郵件工作持久化並由內部安全重試，診斷不含 Email、連結或 token；重試耗盡後未成功投遞的連結失效，使用者仍可再次提出請求。需後端郵件 outbox／故障注入證據；未核定郵件服務前標記 Blocked。
+
 ### M01-05 個人資料維護
 
-- [ ] **10. 查詢／更新本人資料** — 前端載入 `/auth/me` 並提交允許的姓名、電話欄位；有 mock 測試確認更新 payload。雛形有 Email 待驗證示意。
-  **待驗：**後端只回傳／更新本人允許欄位，忽略或拒絕他人帳號識別值及角色欄位；Email 變更須重新驗證，驗證前禁止新登入。需補後端授權及跨帳號測試。
+- [ ] **11. 查詢／更新本人資料** — 前端載入 `/auth/me` 並提交允許的姓名、電話欄位；有 mock 測試確認更新 payload。雛形有 Email 待驗證示意。
+  **待驗：**後端只回傳／更新本人允許欄位，忽略或拒絕他人帳號識別值及角色欄位；Email 變更須重新驗證，驗證完成前禁止新登入。需補後端授權及跨帳號測試；Email 變更 API／郵件驗證尚未提供，相關條件標記 Blocked。
 
 ### M01-06 登入狀態驗證
 
-- [ ] **11. 無效、逾時或已登出的憑證不可執行受保護操作** — 前端會檢查登入狀態，收到 401 時導回登入頁；有 mock 測試。雛形可示意導頁。
+- [ ] **12. 無效、逾時或已登出的憑證不可執行受保護操作** — 前端會檢查登入狀態，收到 401 時導回登入頁；有 mock 測試。雛形可示意導頁。
   **待驗：**後端對每一個受保護請求驗證憑證及帳號狀態，拒絕請求且不執行操作；前端導頁本身不足以證明此項。
 
 ### M01-07 密碼與登入安全
 
-- [ ] **12. Session 逾時** — 雛形有手動觸發閒置／登入滿 24 小時示意。
+- [ ] **13. Session 逾時** — 雛形有手動觸發閒置／登入滿 24 小時示意。
   **待驗：**服務端以先到者為準實施閒置 30 分鐘或登入後 24 小時期限；逾時後撤銷並拒絕受保護請求。需真實時鐘／可控時鐘整合測試。
-- [ ] **13. 帳號停用後既有憑證失效** — 雛形可模擬停用目前帳號並清除本頁狀態。
+- [ ] **14. 帳號停用後既有憑證失效** — 雛形可模擬停用目前帳號並清除本頁狀態。
   **待驗：**停用帳號不可再次登入，所有既有 Session 依規則失效，其他裝置的受保護請求亦遭拒；需後端及多 Session 測試。
-- [ ] **14. 登入／重設服務暫時不可用時安全失敗** — 前端對非 401 錯誤有可重試的錯誤提示；雛形無法模擬依賴故障。
+- [ ] **15. 登入／重設服務暫時不可用時安全失敗** — 前端對非 401 錯誤有可重試的錯誤提示；雛形無法模擬依賴故障。
   **待驗：**實際關閉或隔離認證／郵件依賴，確認未完成驗證不會被視為成功，回覆可重試且不洩露內部憑證或敏感資料。
 
 ## 二、跨情境安全與規格決策
+
+> 規格差異待確認：第 4 節 Scenario「使用者正常登出」要求使該 Session 失效；第 5、6 節則列入登出時撤銷該帳號所有有效 Session。執行正式驗收前須由需求負責人確認登出範圍，未確認前分別記錄單一 Session 與多裝置 Session 的觀察結果，不以其中一種推定另一種通過。
 
 - [ ] 密碼僅以安全單向雜湊儲存；不明文儲存、記錄或回傳。
 - [ ] 登入失敗不採次數限流、延遲或自動鎖定；失敗訊息避免帳號枚舉。
@@ -80,10 +89,12 @@
 
 | 證據類型 | 記錄 |
 |---|---|
-| 後端 API／整合測試結果 | 待補：測試名稱、執行日期、結果或報告連結 |
-| Session／多裝置撤銷測試 | 待補 |
-| Email／一次性重設連結測試 | 待補 |
-| 故障情境測試 | 待補 |
-| 驗收人／日期 | 待補 |
+| Backend 單元／靜態驗證 | **PASS（2026-11-18）**：`jest --runInBand`，16 suites／81 tests；lint、typecheck、build、OpenAPI export、HTTP smoke 均 PASS。證據：`/home/user/projects/smartLearning/smartLearning-backend/artifacts/run-backend-20261118132203-3357263/results.json`。此為 backend unit／靜態與 OpenAPI smoke 結果；該 run 明確記錄 `database_migration: NOT_RUN`，不代表資料庫整合測試。 |
+| Backend PostgreSQL HTTP integration | **PASS（2026-11-18；run `20261118140233-71715814`）**：全新隔離 `smartlearning_test`／`app` DB，2 migrations，37 tables、21 enums，乾淨基線 0 rows。命令：`TEST_DB_RUN_ID=20261118140233-71715814 NODE_ENV=test npm run test:integration -- --runTestsByPath test/auth.integration-spec.ts`。Jest：1 suite／3 tests PASS：成功登入、Session 持久化與登出撤銷；停用／未驗證／無角色／錯誤密碼／不存在帳號回覆一致且不新增 Session；缺少／不可信 CSRF／Origin 被拒。測試後 `db:test:assert-integration` 再次 PASS（fixtures 已清理、基線乾淨）；run 專屬容器、網路與 volumes 已精確清理。Jest 結果為 PASS；呼叫端 zsh 包裝程序在記錄退出碼時因使用唯讀 `status` 變數回報 1，非 Jest 測試失敗。此套件未覆蓋多裝置撤銷、Session 逾時、密碼變更、Email outbox 或郵件投遞。 |
+| Session／多裝置撤銷測試 | 單一 Session 登出撤銷：上列 PostgreSQL integration PASS；多裝置／密碼變更／停用後全帳號撤銷及 30 分鐘閒置／24 小時絕對逾時：**Not Run**，仍待測。 |
+| Email／一次性重設連結測試 | **Blocked／Not Run**：未核定郵件服務，無真實投遞、重設連結期限／一次性／60 秒寄送限制或失敗重試整合證據。Backend unit tests 不等同郵件服務整合驗收。 |
+| 瀏覽器＋Backend 手動整合 | **Not Run**：未依 `M01-frontend-manual-integration-test-plan.md` 執行並填寫瀏覽器案例結果；Vitest mocks 不作此項證據。 |
+| 故障情境測試 | **Not Run**：未在隔離環境對認證／資料庫／郵件依賴做故障注入；不得以 mock／unit 測試宣稱真實服務故障驗收。 |
+| 驗收人／日期 | 自動化及 PostgreSQL integration 執行記錄：2026-11-18；正式驗收人尚待指定。 |
 
 > 本清單的勾選代表有可追溯的驗收證據，不代表雛形畫面可操作。雛形目前僅供流程展示；其限制與逐項追溯請參閱 `80_系統雛形/README.md` 第「M01 需求追溯表」及「限制」段落。

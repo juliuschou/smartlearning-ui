@@ -263,3 +263,57 @@
 - Backend 驗證：定向 Jest 4 suites／20 tests PASS；`npm run typecheck` PASS、`npm run lint:check` PASS、`npm run build` PASS、`npm run openapi:export` PASS。
 - UI 驗證：定向 Vitest 3 files／23 tests PASS；`npm run typecheck` PASS、`npm run lint:check` PASS、`npm run build` PASS。Vitest 僅有既有 Vite config-loader deprecation warning。
 - 未執行資料庫整合測試、實際 Email 寄送或瀏覽器 E2E：backend 專案規則要求另行確認 disposable DB 測試環境授權；且目前沒有核定 Email provider/API/SMTP。忘記密碼／重設及 Email 變更驗證仍為 BLOCKED，UI 明確標示不可用，未宣稱寄送成功。
+
+
+# Task: 完成 M01 前端密碼重設操作流程
+
+## Acceptance criteria
+- [x] 登入頁可進入忘記密碼流程，成功受理訊息不揭露帳號是否存在或郵件投遞狀態。
+- [x] 提供以後端一次性 token 提交新密碼的重設頁；前端驗證至少 8 字及確認相符，成功清除密碼並返回登入。
+- [x] 保留既有 API/CSRF 契約，不模擬後端 token 時效、郵件寄送、Session 撤銷或 Email 驗證能力。
+- [x] 用頁面測試覆蓋成功、驗證錯誤、pending、防重複、服務失敗與安全文案；既有 API 測試驗證 endpoint、payload、CSRF 與 credentials。
+- [x] 執行 auth tests、typecheck、lint、build、diff check；正式 M01 仍只依實際整合證據判定。
+
+## Checklist
+- [x] 確認 reset API/link contract 與本版 Next.js search-param 指引。
+- [x] 加入登入頁忘記密碼操作與新重設路由。
+- [x] 新增／調整 auth 頁面測試。
+- [x] 更新 M01 checklist 僅記錄已驗證的前端證據，保留全部既有使用者記錄。
+- [x] 執行 targeted tests、typecheck、lint、build、diff check。
+
+## Working notes
+- `docs/M01-acceptance-checklist.md` 起始時已有使用者未提交變更；本次只增補前端子項與當次驗證，保留原先 15 項情境的待驗狀態及原有整合證據。
+- `lib/api/auth.ts` 已提供 `requestPasswordReset` 與 `resetPassword`；重設連結契約已改為 `#token=` fragment；Email 變更 API 未提供。
+- Frontend tests 不能證明帳號枚舉防護、30 分鐘 token 期限／單次使用、60 秒寄送限制、郵件 retry 或 Session 全量撤銷。
+
+## Results
+- 在 `/login` 加入密碼最低 8 字前端驗證及忘記密碼連結；新增 `/forgot-password` 一致受理／錯誤流程及 fragment token 重設頁。重設頁讀取 `#token=...` 後移除網址 fragment，檢查密碼長度及確認欄，成功後清空欄位並要求返回登入。Email 維持唯讀；不模擬後端 security guarantees。
+- `npm test -- --run test/auth-pages.test.tsx test/auth-api.test.ts`：PASS，2 個檔案／15 項測試；Vitest 有非阻擋 ESM/CommonJS config loader 警告。
+- `npm run typecheck`：PASS；`npm run lint:check`：PASS；`npm run build`：PASS，建置包含 `/forgot-password` 與 `/reset-password`。
+- `git diff --check`：PASS。
+- 未執行 browser/backend/email integration；沒有核准的隔離後端／郵件測試環境，也未改動 DB 或建立帳號。M01 全面驗收維持待後端／整合驗證；郵件投遞、token 一次性／期限、全 Session 撤銷、Email 驗證及登出範圍待決未宣稱通過。
+
+
+# Task: 修正 M01 重設 token query-string 曝露
+
+## Acceptance criteria
+- [x] Backend 將重設 bearer token 放入 URL fragment，不再放入 query string。
+- [x] UI 只由 fragment 讀取 token，立即從目前瀏覽器歷史紀錄清除 fragment，且 query token 不予接受。
+- [x] 更新 backend URL/service tests、UI tests 和設定／驗收文字；API payload 不變。
+- [x] 不操作 DB、migration、SMTP、實際郵件或部署。
+
+## Checklist
+- [x] 更新 Backend URL builder 與 fragment 安全測試。
+- [x] 更新 UI fragment parser、history scrubbing 及 query rejection 測試。
+- [x] 執行 Backend/UI focused tests、適用靜態檢查、build 與 diff check。
+
+## Working notes
+- Token 位於 query 時，前端清除地址列已無法避免初始 HTTP request／proxy logs 先收到 bearer token。
+- Fragment 不會送入 HTTP request target；舊 query 連結需重新提出重設要求。
+- Backend `PASSWORD_RESET_URL` 必須是乾淨 HTTP(S) 網頁 URL；URL builder 自動添加 `#token=...` fragment。
+
+## Results
+- Backend 使用 `#token=...`；URL builder 拒絕 non-HTTP(S)、credentials、query 或既有 fragment。UI 只讀取 fragment、立即清理目前 history entry，並讓舊 query-token 連結進入重新申請提示；同一重設 API payload 不變。
+- Backend reset-mail/password-reset/outbox unit tests PASS（3 suites、16 tests）；typecheck、lint、Prettier 與 `git diff --check` PASS。
+- UI auth tests PASS（2 files、15 tests）；typecheck、lint、build、`git diff --check` PASS。
+- 未執行 DB、migration、Docker、SMTP、live email 或部署；全面 M01 acceptance 仍需後端／真實郵件整合驗證。

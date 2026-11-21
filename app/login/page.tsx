@@ -19,6 +19,11 @@ export default function LoginPage() {
     const formData = new FormData(form);
     const email = String(formData.get("email") ?? "").trim();
     const password = String(formData.get("password") ?? "");
+    if (password.length < 8) {
+      setErrorMessage("密碼至少需要 8 個字元。");
+      return;
+    }
+
     setPending(true);
     setErrorMessage("");
 
@@ -75,6 +80,7 @@ export default function LoginPage() {
               autoComplete="current-password"
               className="w-full rounded-md border border-[var(--line)] bg-white px-3 py-2.5"
               id="password"
+              minLength={8}
               name="password"
               required
               type="password"
@@ -94,12 +100,11 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <aside className="mt-6 rounded-md border border-[var(--line)] bg-[var(--paper)] p-3 text-sm text-[var(--grey)]">
-          <p className="font-medium text-[var(--text)]">忘記密碼？</p>
-          <p className="mt-1">
-            後端已提供密碼重設 API；線上寄送須先完成郵件服務設定，本頁目前未提供操作。請聯絡系統管理者。
-          </p>
-        </aside>
+        <p className="mt-5 text-center text-sm">
+          <Link href="/forgot-password" className="ui-link underline underline-offset-4">
+            忘記密碼？
+          </Link>
+        </p>
       </section>
     </main>
   );

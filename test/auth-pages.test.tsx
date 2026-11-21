@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import "@testing-library/jest-dom/vitest";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,9 +10,13 @@ import {
   getOwnProfile,
   login,
   logout,
+  requestPasswordReset,
+  resetPassword,
   updateOwnProfile,
 } from "@/lib/api/auth";
 import LoginPage from "@/app/login/page";
+import ForgotPasswordPage from "@/app/forgot-password/page";
+import ResetPasswordPage from "@/app/reset-password/page";
 import AdminPage from "@/app/admin/page";
 
 const { replace, router } = vi.hoisted(() => {
@@ -29,6 +34,8 @@ vi.mock("@/lib/api/auth", () => ({
   getOwnProfile: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
+  requestPasswordReset: vi.fn(),
+  resetPassword: vi.fn(),
   updateOwnProfile: vi.fn(),
 }));
 
@@ -38,6 +45,8 @@ const authMocks = {
   getOwnProfile: vi.mocked(getOwnProfile),
   login: vi.mocked(login),
   logout: vi.mocked(logout),
+  requestPasswordReset: vi.mocked(requestPasswordReset),
+  resetPassword: vi.mocked(resetPassword),
   updateOwnProfile: vi.mocked(updateOwnProfile),
 };
 
@@ -47,6 +56,7 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  window.history.replaceState(window.history.state, "", "/");
 });
 
 describe("M01 login screen", () => {
@@ -92,6 +102,129 @@ describe("M01 login screen", () => {
     await user.click(screen.getByRole("button", { name: "登入" }));
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/admin"));
+  });
+
+  it("does not submit a password shorter than the documented minimum", async () => {
+    const user = userEvent.setup();
+    render(<LoginPage />);
+
+    await user.type(screen.getByLabelText("Email（登入識別）"), "teacher@example.test");
+    await user.type(screen.getByLabelText("密碼（最低 8 碼）"), "short");
+    await user.click(screen.getByRole("button", { name: "登入" }));
+
+    expect(authMocks.login).not.toHaveBeenCalled();
+  });
+});
+
+describe("M01 password recovery screens", () => {
+  it("shows a generic acknowledgement after a reset request", async () => {
+    const user = userEvent.setup();
+    authMocks.requestPasswordReset.mockResolvedValue({ message: "accepted" });
+    render(<ForgotPasswordPage />);
+
+    await user.type(screen.getByLabelText("Email"), "person@example.test");
+    await user.click(screen.getByRole("button", { name: "送出重設要求" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "如果此 Email 可用，您將收到密碼重設說明。若未收到，請稍後再試。",
+    );
+    expect(authMocks.requestPasswordReset).toHaveBeenCalledWith({ email: "person@example.test" });
+    expect(screen.queryByText(/accepted|已寄送|帳號不存在/)).not.toBeInTheDocument();
+  });
+
+  it("disables duplicate reset requests while the API call is pending", async () => {
+    const user = userEvent.setup();
+    let resolveRequest: (value: { message: string }) => void = () => undefined;
+    authMocks.requestPasswordReset.mockImplementation(
+      () => new Promise((resolve) => { resolveRequest = resolve; }),
+    );
+    render(<ForgotPasswordPage />);
+
+    await user.type(screen.getByLabelText("Email"), "person@example.test");
+    await user.click(screen.getByRole("button", { name: "送出重設要求" }));
+
+    const pendingButton = await screen.findByRole("button", { name: "送出中…" });
+    expect(pendingButton).toBeDisabled();
+    expect(authMocks.requestPasswordReset).toHaveBeenCalledOnce();
+    resolveRequest({ message: "accepted" });
+    expect(await screen.findByRole("status")).toBeInTheDocument();
+  });
+
+  it("shows a retryable service error without exposing backend details", async () => {
+    const user = userEvent.setup();
+    authMocks.requestPasswordReset.mockRejectedValue(new Error("mail queue secret detail"));
+    render(<ForgotPasswordPage />);
+
+    await user.type(screen.getByLabelText("Email"), "person@example.test");
+    await user.click(screen.getByRole("button", { name: "送出重設要求" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("目前無法處理重設要求，請稍後重試。");
+    expect(screen.queryByText("mail queue secret detail")).not.toBeInTheDocument();
+  });
+
+  it("validates password confirmation before calling the reset API", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(window.history.state, "", "/reset-password#token=reset-token");
+    render(<ResetPasswordPage />);
+
+    await user.type(await screen.findByLabelText("新密碼（至少 8 碼）"), "new-password");
+    await user.type(screen.getByLabelText("確認新密碼"), "different-password");
+    await user.click(screen.getByRole("button", { name: "更新密碼" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("兩次輸入的新密碼不一致");
+    expect(authMocks.resetPassword).not.toHaveBeenCalled();
+  });
+
+  it("submits the fragment token and new password, then scrubs the URL and clears fields", async () => {
+    const user = userEvent.setup();
+    authMocks.resetPassword.mockResolvedValue(undefined);
+    window.history.replaceState(window.history.state, "", "/reset-password#token=reset-token");
+    render(
+      <StrictMode>
+        <ResetPasswordPage />
+      </StrictMode>,
+    );
+
+    await user.type(await screen.findByLabelText("新密碼（至少 8 碼）"), "new-password");
+    await user.type(screen.getByLabelText("確認新密碼"), "new-password");
+    expect(window.location.search).toBe("");
+    expect(window.location.hash).toBe("");
+    await user.click(screen.getByRole("button", { name: "更新密碼" }));
+
+    expect(authMocks.resetPassword).toHaveBeenCalledWith({
+      token: "reset-token",
+      newPassword: "new-password",
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("密碼已更新，請使用新密碼重新登入。");
+    expect(screen.queryByLabelText("新密碼（至少 8 碼）")).not.toBeInTheDocument();
+    expect(screen.queryByText("reset-token")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "前往登入" }));
+    expect(replace).toHaveBeenCalledWith("/login");
+  });
+
+  it("offers a safe retry path for an invalid or expired reset token", async () => {
+    const user = userEvent.setup();
+    authMocks.resetPassword.mockRejectedValue(new Error("TOKEN_EXPIRED reset-token"));
+    window.history.replaceState(window.history.state, "", "/reset-password#token=reset-token");
+    render(<ResetPasswordPage />);
+
+    await user.type(await screen.findByLabelText("新密碼（至少 8 碼）"), "new-password");
+    await user.type(screen.getByLabelText("確認新密碼"), "new-password");
+    await user.click(screen.getByRole("button", { name: "更新密碼" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("連結可能已失效或目前無法重設密碼");
+    expect(screen.queryByText(/TOKEN_EXPIRED|reset-token/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "← 返回登入" })).toHaveAttribute("href", "/login");
+  });
+
+  it("rejects legacy query-string tokens and offers a fresh request path", async () => {
+    window.history.replaceState(window.history.state, "", "/reset-password?token=legacy-token");
+    render(<ResetPasswordPage />);
+
+    expect(await screen.findByText("重設連結無效或缺少必要資訊，請重新提出密碼重設要求。")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "重新提出要求" })).toHaveAttribute("href", "/forgot-password");
+    expect(window.location.search).toBe("");
+    expect(authMocks.resetPassword).not.toHaveBeenCalled();
   });
 });
 

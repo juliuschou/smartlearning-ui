@@ -94,7 +94,9 @@ API 說明應有一個雙方都找得到的權威版本。若說明存放在後�
 - `lib/api/client.ts` 集中處理 HTTP 請求、登入 Cookie、變更資料時的 CSRF 標頭、錯誤整理及回覆資料拆封。預設 base URL 是 backend origin（目前 auth controller 沒有 `/api/v1` 全域前綴）；部署或測試可用 `NEXT_PUBLIC_API_BASE` 覆寫。
 - 標準 API 回覆採 `data`、`error`、`meta.schemaVersion`、`meta.requestId` envelope；現有 Nest auth controller 回傳 raw JSON，因此需在 `apiRequest` 明確使用 `responseFormat: "plain"`，勿假設兩種 wire format 相同。
 - 前端 Auth endpoint 封裝位於 `lib/api/auth.ts`，按 backend OpenAPI 提供 CSRF、登入、登出、Session 驗證、本人資料讀取／更新、密碼變更、忘記密碼請求及一次性 token 密碼重設共九個操作。Auth 回覆為 raw JSON（登出／密碼變更／重設為 204），不使用標準 envelope；變更操作由 `lib/api/client.ts` 加上 `Origin` 與 `X-CSRF-Token`，session cookie 透過 `credentials: "include"` 傳送。Auth service 的所有變更操作會先呼叫 `/auth/csrf`，並將回傳的 token 明確傳給共用 client；因此不依賴前端 JavaScript 能讀取 backend host-only CSRF cookie。忘記密碼請求回覆不揭露帳號是否存在；實際寄送仍取決於 backend outbox migration 與部署設定。Email 變更驗證 API 尚未提供。
-- `test/api-client.test.ts` 驗證共用傳輸行為；`test/auth-api.test.ts` 驗證 Auth service 的九個 endpoint 與 request shape。其他功能 API 仍須各自補足適合的 service／呼叫測試。
+- `test/api-client.test.ts` 驗證共用傳輸行為；`test/auth-api.test.ts` 驗證 Auth service 的九個 endpoint 與 request shape；`test/roles-api.test.ts` 驗證 Roles service 的三個操作（清單、明細、狀態維護）。其他功能 API 仍須各自補足適合的 service／呼叫測試。
+- Roles 封裝位於 `lib/api/roles.ts`，對齊 backend OpenAPI 的 `GET /roles`、`GET /roles/{roleCode}` 與 `PATCH /roles/{roleCode}/status`；回覆為 raw JSON。V1 僅提供固定系統角色（`SYSTEM_ADMIN`、`TEACHER`）的清單／明細／啟用停用；角色代碼、名稱及描述為唯讀，backend 以 `PUT`／`DELETE` 405 表述，前端未封裝這兩個不可用操作。狀態維護屬變更操作，先呼叫 `/auth/csrf` 取得 token 再送 `PATCH`；需登入 Session 且具 `M02_WRITE` 權限（讀取需 `M02_READ`），403／409（違反停用規則）等錯誤由呼叫端處理。
+- M03 老師帳號角色指派封裝位於 `lib/api/accounts.ts`，對齊 backend OpenAPI 的 `PATCH /teachers/{accountId}/roles`；`roleCodes` 是完整的目標角色集合（不是增量變更），V1 僅接受 `SYSTEM_ADMIN`／`TEACHER`，成功回傳 `{ accountId, roleCodes }` raw JSON。變更前先呼叫 `/auth/csrf` 取得 token；需登入 Session 且具 `M03_WRITE`，禁止自我升權，並受空集合、帳號／角色狀態及最後有效系統管理者等後端規則限制。角色異動重新登入後生效；400／401／403／404／409／503 錯誤由呼叫端處理。
 
 如需調整共用請求工具的行為，應另外確認對其他 API 呼叫的影響；單一功能的資料欄位變動通常應在該功能的型別與呼叫處理，不要因此不必要地改動共用工具。
 

@@ -196,6 +196,9 @@ export default function AdminPage() {
           <p className="mt-2 text-sm text-[var(--grey)]">
             每項受保護操作仍由後端驗證登入狀態與本人權限。
           </p>
+          <Link href="/admin/roles" className="ui-link mt-3 inline-block text-sm underline underline-offset-4">
+            前往角色管理
+          </Link>
         </div>
         <button
           className="rounded-md border border-[var(--line)] bg-white px-4 py-2 text-sm font-medium hover:border-[var(--ink)] disabled:opacity-60"

@@ -59,3 +59,31 @@
 - 現有 backend `dist/openapi.json` 已包含 `PATCH /teachers/{accountId}/roles` 與 DTO schemas；`openapi:names:check` 通過，`openapi-typescript` 成功將規格輸出到臨時檔。重新執行 `openapi:export` 因工具拒絕覆寫該既有產物而停止，尚未重新生成。
 - `npx vitest run test/accounts-api.test.ts`：PASS（1 個檔案／3 項測試）；另合併執行 Roles API／頁面及 Accounts API 相關測試：PASS（3 個檔案／14 項測試）。`npm run typecheck`、`npm run lint:check`：PASS。僅有既有 Vite config loader 警告。
 - `git diff --check`：PASS。未以前端測試宣稱後端權限強制、自我升權防護或資料庫交易完整性已驗收。
+
+# Task: M03 老師維護與管理前端
+
+## Acceptance criteria
+- [x] 新增正式前端頁面，依 M03 spec／prototype 實作具有後端契約支持的教師管理功能；UI 不使用虛構或記憶體 seed 資料冒充服務資料。
+- [x] 將清單／搜尋／分頁排序、建立與欄位驗證、編輯、詳細資料、啟停用與憑證撤銷、邀請／密碼重設、角色指派、活動彙總、刪除＝停用、批次，以及權限/失敗/一致性等 39 個驗收情境逐項追溯，記錄前端可驗證與後端/跨模組界線（完整功能尚未全數可實作）。
+- [x] 使用已有 API 契約處理 session 確認、欄位錯誤、提交中、成功/失敗及重複提交；失敗不樂觀改變資料。清單／搜尋空狀態因缺少目錄 API 尚不可驗收。
+- [x] 驗證可執行的 M03 頁面與 API 行為；對照清單逐項記錄結果，不宣稱 UI 能證明後端安全／交易保證。
+
+## Checklist
+- [x] 核對 M03 spec、雛形 README/app.js、Next.js 16.3.1 App Router 文件、現有 API 及相鄰管理頁面。
+- [x] 新增後端已支持的教師管理 API service（POST 新增、沿用既有 PATCH 角色完整集合），沿用共用 client 與 CSRF 流程。
+- [x] 新增 `/admin/teachers` UI：建立老師（名稱、帳號名稱、Email、可選電話、預設 TEACHER），僅對本次新增且已知初始 TEACHER 角色的帳號提供角色指派；無老師目錄／明細 API 時不對狀態未知的既有帳號送完整集合。
+- [x] 新增 API service／頁面測試，覆蓋欄位驗證、成功、重複資料衝突、登入過期、最後管理者衝突與完整角色集合行為；403/503 使用共用錯誤映射，未另建逐狀態頁面測試。
+- [x] 新增 M03 驗收追溯文件；更新管理頁入口並記錄無 API 支持的需求及服務限制。
+- [x] 目標測試、全套測試、typecheck、lint、production build、git diff --check。
+
+## Working notes
+- Next.js 16.3.1 App Router 新 route 使用 `app/admin/teachers/page.tsx`；依已安裝文件 `node_modules/next/dist/docs/01-app/01-getting-started/03-layouts-and-pages.md`。
+- 後端 OpenAPI 說明位於 sibling backend `docs/openapi.md`；controller 現有 `POST /teachers` 和 `PATCH /teachers/{accountId}/roles`。建立只回傳 accountId/status/name/accountName/email/roles/inviteExpiresAt，且目前只建立 TEACHER 角色；後端文件明示 invitation outbox 寄送仍待驗證。PATCH 接受非空完整 roleCodes；無清單/明細/狀態/編輯/邀請重發/管理者重設/活動/批次 API。
+- `/admin/roles` 明示 M03 為角色指派唯一入口；UI 隱藏不是授權安全邊界。角色 API 只允許 `SYSTEM_ADMIN`／`TEACHER`，且建立時 API 固定派 TEACHER。
+- Spec accountName mutability is unresolved in the behavior details; backend currently only accepts it at creation, so frontend will not offer edit.
+
+## Results
+- 新增 `/admin/teachers`：使用真實 `POST /teachers` 建立老師、前端驗證姓名/帳號名稱/Email/電話；對本次建立、已知初始 TEACHER 的帳號提供完整集合角色 PATCH，呈現成功、衝突、載入與服務錯誤，不以 seed/mock 假裝完整目錄。
+- `lib/api/accounts.ts` 新增 CSRF 保護的 `createTeacher`，沿用既有 `replaceTeacherRoles`。
+- `docs/M03-acceptance-checklist.md` 依需求文件 39 個 Gherkin 情境逐項追溯，註明前端/後端/跨模組驗收界線。現有後端缺少清單搜尋、明細、編輯、帳號狀態、重邀、管理者重設、活動報表、批次 API，因此完整 M03 尚未通過驗收；邀請 outbox 真實寄送亦尚待整合驗證。
+- focused `npx vitest run test/accounts-api.test.ts test/teachers-page.test.tsx`：PASS，2 檔／11 項。`npm test`：PASS，10 檔／63 項；`npm run typecheck`、`npm run lint:check`、`npm run build`：PASS。僅有 Vitest/Vite 設定載入 ESM/CommonJS 的非阻斷警告。`git diff --check`：PASS。未跑 browser/backend integration，後端服務未作為此驗證範圍。

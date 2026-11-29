@@ -2,13 +2,23 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiRequestError } from "@/lib/api/client";
 import { getLoginSession } from "@/lib/api/auth";
 import {
   createTeacher,
+  getTeacher,
+  listTeachers,
+  reactivateTeacher,
   replaceTeacherRoles,
-  type CreateTeacherResponse,
+  requestTeacherPasswordReset,
+  resendTeacherInvitation,
+  updateTeacher,
+  type TeacherDetail,
+  type TeacherListResponse,
+  type TeacherQuery,
+  type TeacherSortField,
+  type TeacherStatus,
 } from "@/lib/api/accounts";
 import type { RoleCode } from "@/lib/api/roles";
 
@@ -18,18 +28,20 @@ const roles: { code: RoleCode; name: string }[] = [
   { code: "TEACHER", name: "老師" },
   { code: "SYSTEM_ADMIN", name: "系統管理者" },
 ];
+const initialQuery: TeacherQuery = { page: 1, limit: 20, sortBy: "createdAt", sortDirection: "desc" };
 
-function messageFor(error: unknown, operation: "create" | "roles") {
+function messageFor(error: unknown, operation: string) {
   if (error instanceof ApiRequestError) {
     if (error.status === 401) return "登入狀態已失效，請重新登入。";
     if (error.status === 403) return "目前帳號沒有執行此操作的權限。";
     if (error.code === "ACCOUNT_NAME_ALREADY_EXISTS") return "帳號名稱已被使用（不分大小寫），請更換後重試。";
     if (error.code === "EMAIL_ALREADY_EXISTS") return "Email 已被其他帳號使用（不分大小寫），請更換後重試。";
     if (error.code === "LAST_EFFECTIVE_SYSTEM_ADMIN_REQUIRED") return "角色未更新：平台須保留至少一位有效系統管理者。";
-    if (error.status === 409) return "帳號或角色狀態已變更，未套用本次操作。請確認帳號狀態後再試。";
+    if (error.code === "EMAIL_SEND_COOLDOWN" || error.status === 429) return "郵件操作冷卻中，請稍後重試。";
+    if (error.status === 409) return "資料狀態或版本已變更，未套用本次操作。請重新載入明細後再試。";
     if (error.status === 503) return "帳號服務暫時無法完成操作，請稍後重試。";
   }
-  return operation === "create" ? "帳號未建立，請檢查資料或稍後重試。" : "角色未更新，請確認帳號識別碼與角色狀態後重試。";
+  return `${operation}失敗，請確認資料或稍後重試。`;
 }
 
 function validateTeacher(input: { name: string; accountName: string; email: string; phone: string }) {
@@ -49,19 +61,66 @@ export default function TeacherManagementPage() {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [query, setQuery] = useState<TeacherQuery>(initialQuery);
+  const [searchInput, setSearchInput] = useState("");
+  const [teachers, setTeachers] = useState<TeacherListResponse | null>(null);
+  const [listLoading, setListLoading] = useState(false);
+  const [listError, setListError] = useState("");
+  const [selected, setSelected] = useState<TeacherDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
   const [createPending, setCreatePending] = useState(false);
-  const [rolePending, setRolePending] = useState(false);
   const [createError, setCreateError] = useState("");
-  const [roleError, setRoleError] = useState("");
-  const [createMessage, setCreateMessage] = useState<CreateTeacherResponse | null>(null);
+  const [createMessage, setCreateMessage] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [roleCodes, setRoleCodes] = useState<RoleCode[]>(["TEACHER"]);
-  const [roleMessage, setRoleMessage] = useState("");
+  const [editPending, setEditPending] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [roleCodes, setRoleCodes] = useState<RoleCode[]>([]);
+  const [rolePending, setRolePending] = useState(false);
+  const [operationPending, setOperationPending] = useState("");
+  const [operationMessage, setOperationMessage] = useState("");
+  const [operationError, setOperationError] = useState("");
+
+  const loadList = useCallback(async (nextQuery: TeacherQuery) => {
+    setListLoading(true);
+    setListError("");
+    try {
+      const result = await listTeachers(nextQuery);
+      setTeachers(result);
+      setQuery(nextQuery);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
+      else setListError(messageFor(error, "載入老師清單"));
+    } finally {
+      setListLoading(false);
+    }
+  }, [router]);
+
+  const loadDetail = useCallback(async (accountId: string) => {
+    setSelected(null);
+    setRoleCodes([]);
+    setDetailLoading(true);
+    setDetailError("");
+    setOperationError("");
+    setOperationMessage("");
+    try {
+      const detail = await getTeacher(accountId);
+      setSelected(detail);
+      setRoleCodes(detail.roleCodes);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
+      else setDetailError(messageFor(error, "載入老師明細"));
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [router]);
 
   useEffect(() => {
     let alive = true;
     void getLoginSession().then(() => {
-      if (alive) setAuthChecked(true);
+      if (!alive) return;
+      setAuthChecked(true);
+      void loadList(initialQuery);
     }).catch((error: unknown) => {
       if (!alive) return;
       if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
@@ -71,7 +130,7 @@ export default function TeacherManagementPage() {
       }
     });
     return () => { alive = false; };
-  }, [router]);
+  }, [loadList, router]);
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,7 +145,7 @@ export default function TeacherManagementPage() {
     });
     setFieldErrors(issues);
     setCreateError("");
-    setCreateMessage(null);
+    setCreateMessage("");
     if (Object.keys(issues).length) return;
 
     setCreatePending(true);
@@ -97,105 +156,230 @@ export default function TeacherManagementPage() {
         email: value.email,
         ...(value.phone ? { phone: value.phone } : {}),
       });
-      setCreateMessage(result);
-      setRoleCodes(result.roles);
-      setRoleMessage("");
+      setCreateMessage(`已建立 ${result.name}（${result.email}），狀態為已邀請；邀請效期至 ${new Date(result.inviteExpiresAt).toLocaleString("zh-TW")}。`);
       form.reset();
+      setFieldErrors({});
+      await loadList(query);
+      await loadDetail(result.accountId);
     } catch (error) {
       if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
       else {
-        setCreateError(messageFor(error, "create"));
-        if (error instanceof ApiRequestError && error.code === "ACCOUNT_NAME_ALREADY_EXISTS") {
-          setFieldErrors((current) => ({ ...current, accountName: messageFor(error, "create") }));
-        } else if (error instanceof ApiRequestError && error.code === "EMAIL_ALREADY_EXISTS") {
-          setFieldErrors((current) => ({ ...current, email: messageFor(error, "create") }));
-        }
+        setCreateError(messageFor(error, "建立老師"));
+        if (error instanceof ApiRequestError && error.code === "ACCOUNT_NAME_ALREADY_EXISTS") setFieldErrors((current) => ({ ...current, accountName: messageFor(error, "建立老師") }));
+        if (error instanceof ApiRequestError && error.code === "EMAIL_ALREADY_EXISTS") setFieldErrors((current) => ({ ...current, email: messageFor(error, "建立老師") }));
       }
     } finally {
       setCreatePending(false);
     }
   }
 
-  async function submitRoles(event: FormEvent<HTMLFormElement>) {
+  async function submitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (rolePending) return;
+    if (!selected || editPending) return;
     const data = new FormData(event.currentTarget);
-    const accountId = String(data.get("accountId") ?? "").trim();
-    const accountIdField = event.currentTarget.elements.namedItem("accountId") as HTMLInputElement;
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(accountId)) {
-      accountIdField.setCustomValidity("請輸入有效的帳號 UUID。");
-      accountIdField.reportValidity();
+    const name = String(data.get("name") ?? "").trim();
+    const accountName = String(data.get("accountName") ?? "").trim();
+    const email = String(data.get("email") ?? "").trim();
+    const phone = String(data.get("phone") ?? "").trim();
+    const errors: Record<string, string> = {};
+    if ([...name].length < 1 || [...name].length > 100) errors.name = "姓名須為 1–100 個字。";
+    if (!/^[A-Za-z0-9._-]{3,32}$/.test(accountName)) errors.accountName = "帳號名稱格式錯誤。";
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = "Email 格式錯誤。";
+    if (phone && !/^\+[1-9][0-9]{1,14}$/.test(phone)) errors.phone = "電話須為 E.164 格式或留空。";
+    if (Object.keys(errors).length) {
+      setEditError(Object.values(errors).join(" "));
       return;
     }
-    accountIdField.setCustomValidity("");
+    setEditPending(true);
+    setEditError("");
+    setOperationMessage("");
+    try {
+      const updated = await updateTeacher(selected.accountId, {
+        expectedUpdatedAt: selected.updatedAt,
+        name,
+        accountName,
+        email,
+        phone: phone || null,
+      });
+      setSelected(updated);
+      setOperationMessage("老師資料已更新。Email 如有變更，完成驗證前可能無法重新登入。");
+      await loadList(query);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
+      else setEditError(messageFor(error, "更新老師資料"));
+    } finally {
+      setEditPending(false);
+    }
+  }
+
+  async function submitRoles(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || rolePending) return;
     if (!roleCodes.length) {
-      setRoleError("至少須保留一個角色；帳號及平台約束仍由後端原子檢查。 ");
+      setOperationError("至少須保留一個角色；後端仍會原子檢查帳號與平台約束。");
       return;
     }
     setRolePending(true);
-    setRoleError("");
-    setRoleMessage("");
+    setOperationError("");
+    setOperationMessage("");
     try {
-      const result = await replaceTeacherRoles(accountId, { roleCodes });
-      setRoleMessage(`角色指派已更新：${result.roleCodes.map((code) => roles.find((role) => role.code === code)?.name ?? "").filter(Boolean).join("、")}。重新登入後生效。`);
+      await replaceTeacherRoles(selected.accountId, { roleCodes });
+      await loadDetail(selected.accountId);
+      setOperationMessage(`角色已更新：${roleCodes.map((code) => roles.find((role) => role.code === code)?.name).filter(Boolean).join("、")}。重新登入後生效。`);
     } catch (error) {
       if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
-      else setRoleError(messageFor(error, "roles"));
+      else setOperationError(messageFor(error, "更新角色"));
     } finally {
       setRolePending(false);
     }
   }
 
-  if (!authChecked) return <main className="mx-auto max-w-5xl px-6 py-12"><p aria-live="polite">正在確認登入狀態…</p></main>;
-  if (authError) return <main className="mx-auto max-w-5xl px-6 py-12"><p role="alert">{authError}</p><button className={`${buttonClass} mt-4`} onClick={() => { setAuthError(""); setAuthChecked(false); void getLoginSession().then(() => setAuthChecked(true)).catch((error: unknown) => { if (error instanceof ApiRequestError && error.status === 401) router.replace("/login"); else { setAuthError("目前無法確認登入狀態，因此不會顯示老師管理操作。請重試或返回登入頁。"); setAuthChecked(true); } }); }} type="button">重試</button><Link className="ui-link ml-4 underline underline-offset-4" href="/login">前往登入</Link></main>;
+  async function performOperation(kind: "reactivate" | "resend" | "reset") {
+    if (!selected || operationPending) return;
+    const labels = { reactivate: "重新啟用", resend: "重發邀請", reset: "發起密碼重設" };
+    setOperationPending(kind);
+    setOperationError("");
+    setOperationMessage("");
+    try {
+      let successMessage: string;
+      if (kind === "reactivate") {
+        await reactivateTeacher(selected.accountId);
+        successMessage = "帳號已重新啟用；先前撤銷的 Session 不會恢復。";
+      } else if (kind === "resend") {
+        const result = await resendTeacherInvitation(selected.accountId);
+        successMessage = `新邀請郵件已排程，效期至 ${new Date(result.inviteExpiresAt).toLocaleString("zh-TW")}；排程不代表郵件已送達。`;
+      } else {
+        await requestTeacherPasswordReset(selected.accountId);
+        successMessage = "密碼重設請求已受理；符合條件時，系統會寄送重設指示。";
+      }
+      await loadList(query);
+      await loadDetail(selected.accountId);
+      setOperationMessage(successMessage);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
+      else setOperationError(messageFor(error, labels[kind]));
+    } finally {
+      setOperationPending("");
+    }
+  }
+
+  function changeSort(sortBy: TeacherSortField) {
+    const sortDirection = query.sortBy === sortBy && query.sortDirection === "asc" ? "desc" : "asc";
+    void loadList({ ...query, page: 1, sortBy, sortDirection });
+  }
+
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void loadList({ ...query, page: 1, search: searchInput.trim() || undefined });
+  }
+
+  if (!authChecked) return <main className="mx-auto max-w-6xl px-6 py-12"><p aria-live="polite">正在確認登入狀態…</p></main>;
+  if (authError) return <main className="mx-auto max-w-6xl px-6 py-12"><p role="alert">{authError}</p><Link className="ui-link mt-4 inline-block underline" href="/login">前往登入</Link></main>;
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-5xl px-6 py-10 sm:py-14">
+    <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10 sm:py-14">
       <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
         <div>
           <Link href="/admin" className="ui-link text-sm underline underline-offset-4">← 返回管理端</Link>
           <p className="mt-5 text-sm font-medium text-[var(--pine)]">管理端・M03</p>
           <h1 className="ui-heading mt-1 text-3xl font-semibold">老師維護與管理</h1>
-          <p className="mt-2 max-w-3xl text-sm text-[var(--grey)]">本頁僅開放目前後端契約支持的新增老師與角色指派操作。每項 API 仍由後端逐次驗證登入與權限；前端控制不構成授權邊界。</p>
+          <p className="mt-2 max-w-3xl text-sm text-[var(--grey)]">清單與異動皆使用後端 API；本頁顯示的控制項不取代後端權限驗證。</p>
         </div>
         <Link href="/" className="ui-link text-sm underline underline-offset-4">回到入口</Link>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <section aria-labelledby="list-heading" className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h2 id="list-heading" className="ui-heading text-xl font-semibold">老師清單</h2><p className="mt-1 text-sm text-[var(--grey)]">共 {teachers?.totalItems ?? 0} 位；清單依後端分頁與排序結果顯示。</p></div>
+          <button className={buttonClass} disabled={listLoading} onClick={() => void loadList(query)} type="button">{listLoading ? "載入中…" : "重新載入"}</button>
+        </div>
+        <form className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_auto]" onSubmit={submitSearch}>
+          <label className="sr-only" htmlFor="teacher-search">搜尋姓名、帳號或 Email</label>
+          <input className={fieldClass} id="teacher-search" maxLength={254} onChange={(event) => setSearchInput(event.target.value)} placeholder="搜尋姓名、帳號名稱或 Email" value={searchInput} />
+          <label className="sr-only" htmlFor="teacher-status">依狀態篩選</label>
+          <select className={fieldClass} id="teacher-status" onChange={(event) => void loadList({ ...query, page: 1, status: (event.target.value || undefined) as TeacherStatus | undefined })} value={query.status ?? ""}>
+            <option value="">所有狀態</option><option value="INVITED">已邀請</option><option value="ACTIVE">使用中</option><option value="DISABLED">已停用</option>
+          </select>
+          <button className={buttonClass} disabled={listLoading} type="submit">搜尋</button>
+        </form>
+        {listError ? <p className="mt-4 text-sm text-[var(--cinnabar)]" role="alert">{listError}</p> : null}
+        <div className="mt-5 overflow-x-auto">
+          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+            <thead><tr className="border-b border-[var(--line)] text-[var(--grey)]">
+              {([["name", "姓名"], ["accountName", "帳號名稱"], ["email", "Email"], ["status", "狀態"]] as [TeacherSortField, string][]).map(([field, label]) => <th className="px-3 py-3 font-medium" key={field}><button className="underline-offset-4 hover:underline" onClick={() => changeSort(field)} type="button">{label}{query.sortBy === field ? (query.sortDirection === "asc" ? " ↑" : " ↓") : ""}</button></th>)}
+              <th className="px-3 py-3 font-medium">更新時間</th><th className="px-3 py-3 font-medium">操作</th>
+            </tr></thead>
+            <tbody>
+              {teachers?.items.map((teacher) => <tr className="border-b border-[var(--line)] last:border-0" key={teacher.accountId}>
+                <td className="px-3 py-3">{teacher.name}</td><td className="px-3 py-3">{teacher.accountName}</td><td className="px-3 py-3">{teacher.email}</td><td className="px-3 py-3">{statusLabel(teacher.status)}</td><td className="px-3 py-3"><time dateTime={teacher.updatedAt}>{new Date(teacher.updatedAt).toLocaleDateString("zh-TW")}</time></td>
+                <td className="px-3 py-3"><button className="ui-link underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => void loadDetail(teacher.accountId)} type="button">檢視／管理</button></td>
+              </tr>)}
+              {!listLoading && teachers?.items.length === 0 ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={6}>沒有符合條件的老師。</td></tr> : null}
+              {listLoading && !teachers ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={6}>正在載入老師清單…</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+        {teachers ? <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm"><span>第 {teachers.page} / {Math.max(teachers.totalPages, 1)} 頁・每頁 {teachers.limit} 筆</span><div className="flex gap-2"><button className={buttonClass} disabled={listLoading || query.page === 1} onClick={() => void loadList({ ...query, page: Math.max(1, (query.page ?? 1) - 1) })} type="button">上一頁</button><button className={buttonClass} disabled={listLoading || !teachers.hasNextPage} onClick={() => void loadList({ ...query, page: (query.page ?? 1) + 1 })} type="button">下一頁</button></div></div> : null}
+      </section>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section aria-labelledby="create-heading" className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6">
           <h2 id="create-heading" className="ui-heading text-xl font-semibold">新增老師</h2>
-          <p className="mt-2 text-sm text-[var(--grey)]">帳號初始為「已邀請」，後端固定指派「老師」角色。邀請效期依後端回覆顯示；畫面不會取得邀請連結或密碼。</p>
+          <p className="mt-2 text-sm text-[var(--grey)]">帳號初始為「已邀請」，後端固定指派「老師」角色。成功回覆不代表邀請郵件已送達。</p>
           <form className="mt-5 space-y-4" noValidate onSubmit={submitCreate}>
-            <Field id="teacher-name" label="姓名" error={fieldErrors.name}><input autoComplete="name" className={fieldClass} id="teacher-name" maxLength={100} name="name" required aria-invalid={Boolean(fieldErrors.name)} aria-describedby={fieldErrors.name ? "teacher-name-error" : undefined} /></Field>
-            <Field id="teacher-account" label="帳號名稱（非登入識別）" error={fieldErrors.accountName}><input autoComplete="username" className={fieldClass} id="teacher-account" maxLength={32} name="accountName" required aria-invalid={Boolean(fieldErrors.accountName)} aria-describedby={fieldErrors.accountName ? "teacher-account-error" : undefined} /></Field>
-            <Field id="teacher-email" label="Email（登入識別）" error={fieldErrors.email}><input autoComplete="email" className={fieldClass} id="teacher-email" maxLength={254} name="email" required type="email" aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? "teacher-email-error" : undefined} /></Field>
-            <Field id="teacher-phone" label="聯絡電話（選填，E.164 格式）" error={fieldErrors.phone}><input autoComplete="tel" className={fieldClass} id="teacher-phone" maxLength={16} name="phone" placeholder="+886912345678" type="tel" aria-invalid={Boolean(fieldErrors.phone)} aria-describedby={fieldErrors.phone ? "teacher-phone-error" : undefined} /></Field>
+            <Field id="teacher-name" label="姓名" error={fieldErrors.name}><input autoComplete="name" className={fieldClass} id="teacher-name" maxLength={100} name="name" required aria-invalid={Boolean(fieldErrors.name)} /></Field>
+            <Field id="teacher-account" label="帳號名稱" error={fieldErrors.accountName}><input autoComplete="username" className={fieldClass} id="teacher-account" maxLength={32} name="accountName" required aria-invalid={Boolean(fieldErrors.accountName)} /></Field>
+            <Field id="teacher-email" label="Email" error={fieldErrors.email}><input autoComplete="email" className={fieldClass} id="teacher-email" maxLength={254} name="email" required type="email" aria-invalid={Boolean(fieldErrors.email)} /></Field>
+            <Field id="teacher-phone" label="聯絡電話（選填，E.164 格式）" error={fieldErrors.phone}><input autoComplete="tel" className={fieldClass} id="teacher-phone" maxLength={16} name="phone" placeholder="+886912345678" type="tel" aria-invalid={Boolean(fieldErrors.phone)} /></Field>
             {createError ? <p role="alert" className="text-sm text-[var(--cinnabar)]">{createError}</p> : null}
-            {createMessage ? <div role="status" className="rounded-md border border-[var(--line)] bg-white p-4 text-sm"><p className="font-medium text-[var(--pine)]">老師帳號已建立（已邀請）</p><p className="mt-1">{createMessage.name}・{createMessage.email}</p><p>角色：老師</p><p>邀請效期至：<time dateTime={createMessage.inviteExpiresAt}>{new Date(createMessage.inviteExpiresAt).toLocaleString("zh-TW")}</time></p><p className="mt-2 text-[var(--grey)]">帳號識別碼：<code>{createMessage.accountId}</code>（可用於下方角色指派；帳號清單 API 尚未提供）</p></div> : null}
+            {createMessage ? <p role="status" className="rounded-md border border-[var(--line)] bg-white p-3 text-sm">{createMessage}</p> : null}
             <button className="rounded-md bg-[var(--ink)] px-4 py-2 text-sm font-medium text-white disabled:opacity-60" disabled={createPending} type="submit">{createPending ? "建立中…" : "建立並寄送邀請"}</button>
           </form>
         </section>
 
-        <section aria-labelledby="roles-heading" className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6">
-          <h2 id="roles-heading" className="ui-heading text-xl font-semibold">指派老師角色</h2>
-          <p className="mt-2 text-sm text-[var(--grey)]">後端只提供以完整角色集合更新的操作，尚無老師清單／明細 API。為避免未知既有角色被完整集合覆寫，僅在本次建立教師且已知初始角色為「老師」後，提供該帳號的角色調整；既有帳號管理需待明細 API。</p>
-          {createMessage ? <form className="mt-5 space-y-4" onSubmit={submitRoles}>
-            <div><label htmlFor="teacher-account-id" className="mb-1 block text-sm font-medium">本次建立的老師帳號識別碼</label><input className={`${fieldClass} bg-[var(--paper)]`} id="teacher-account-id" name="accountId" readOnly required value={createMessage.accountId} /></div>
-            <fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">完整角色集合（目前已確認：老師）</legend>{roles.map((role) => <label key={role.code} className="flex items-center gap-2 text-sm"><input checked={roleCodes.includes(role.code)} onChange={(event) => setRoleCodes((current) => event.target.checked ? [...current, role.code] : current.filter((code) => code !== role.code))} type="checkbox" />{role.name}</label>)}</fieldset>
-            {roleError ? <p role="alert" className="text-sm text-[var(--cinnabar)]">{roleError}</p> : null}
-            {roleMessage ? <p role="status" className="text-sm text-[var(--pine)]">{roleMessage}</p> : null}
-            <button className={buttonClass} disabled={rolePending} type="submit">{rolePending ? "更新中…" : "保存完整角色集合"}</button>
-          </form> : <p className="mt-5 rounded-md border border-dashed border-[var(--line)] p-4 text-sm text-[var(--grey)]">完成新增老師後，才可調整該新帳號角色。既有老師角色請勿以未知狀態直接送出完整集合。</p>}
+        <section aria-labelledby="detail-heading" className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6">
+          <h2 id="detail-heading" className="ui-heading text-xl font-semibold">老師明細與操作</h2>
+          {detailLoading ? <p className="mt-4" aria-live="polite">正在載入老師明細…</p> : null}
+          {detailError ? <p className="mt-4 text-sm text-[var(--cinnabar)]" role="alert">{detailError}</p> : null}
+          {!selected && !detailLoading ? <p className="mt-4 text-sm text-[var(--grey)]">請從清單選擇老師檢視或管理。</p> : null}
+          {selected ? <div className="mt-4 space-y-5">
+            <div className="rounded-md bg-white p-4 text-sm"><p className="font-medium">{selected.name}（{selected.accountName}）</p><p>{selected.email}・Email {selected.emailVerified ? "已驗證" : "未驗證"}</p><p>狀態：{statusLabel(selected.status)}・更新時間：{new Date(selected.updatedAt).toLocaleString("zh-TW")}</p><p>角色：{selected.roleCodes.map((code) => roles.find((role) => role.code === code)?.name ?? code).join("、")}</p></div>
+            <form className="space-y-3" key={selected.accountId} onSubmit={submitEdit}>
+              <h3 className="font-medium">編輯基本資料</h3>
+              <label className="block text-sm">姓名<input className={`${fieldClass} mt-1`} defaultValue={selected.name} maxLength={100} name="name" required /></label>
+              <label className="block text-sm">帳號名稱<input className={`${fieldClass} mt-1`} defaultValue={selected.accountName} maxLength={32} name="accountName" required /></label>
+              <label className="block text-sm">Email<input className={`${fieldClass} mt-1`} defaultValue={selected.email} maxLength={254} name="email" required type="email" /></label>
+              <label className="block text-sm">電話（留空清除）<input className={`${fieldClass} mt-1`} defaultValue={selected.phone ?? ""} name="phone" placeholder="+886912345678" /></label>
+              {editError ? <p className="text-sm text-[var(--cinnabar)]" role="alert">{editError}</p> : null}
+              <button className={buttonClass} disabled={editPending} type="submit">{editPending ? "儲存中…" : "儲存基本資料"}</button>
+            </form>
+            {selected.status === "DISABLED" ? <p className="border-t border-[var(--line)] pt-4 text-sm text-[var(--grey)]">停用帳號不可調整角色；如符合後端條件，先重新啟用後再管理角色。</p> : <form className="space-y-3 border-t border-[var(--line)] pt-4" onSubmit={submitRoles}>
+              <h3 className="font-medium">完整角色集合</h3>
+              <fieldset className="space-y-2"><legend className="sr-only">老師角色</legend>{roles.map((role) => <label key={role.code} className="flex items-center gap-2 text-sm"><input checked={roleCodes.includes(role.code)} onChange={(event) => setRoleCodes((current) => event.target.checked ? [...current, role.code] : current.filter((code) => code !== role.code))} type="checkbox" />{role.name}</label>)}</fieldset>
+              <button className={buttonClass} disabled={rolePending} type="submit">{rolePending ? "更新中…" : "保存角色集合"}</button>
+            </form>}
+            <div className="flex flex-wrap gap-2 border-t border-[var(--line)] pt-4">
+              {selected.status === "DISABLED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("reactivate")} type="button">{operationPending === "reactivate" ? "啟用中…" : "重新啟用"}</button> : null}
+              {selected.status === "INVITED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("resend")} type="button">{operationPending === "resend" ? "排程中…" : "重發邀請"}</button> : null}
+              {selected.status !== "DISABLED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("reset")} type="button">{operationPending === "reset" ? "送出中…" : "發起密碼重設"}</button> : null}
+            </div>
+            {operationError ? <p className="text-sm text-[var(--cinnabar)]" role="alert">{operationError}</p> : null}
+            {operationMessage ? <p className="text-sm text-[var(--pine)]" role="status">{operationMessage}</p> : null}
+          </div> : null}
         </section>
       </div>
 
-      <section className="mt-6 rounded-xl border border-dashed border-[var(--line)] bg-white p-6" aria-labelledby="unavailable-heading">
-        <h2 id="unavailable-heading" className="ui-heading text-xl font-semibold">尚待後端 API 的管理功能</h2>
-        <p className="mt-2 text-sm text-[var(--grey)]">依 M03 驗收規格，清單／搜尋／分頁排序、編輯、啟停用、重發邀請、管理者發起密碼重設、活動彙總報表及批次管理皆需要專屬服務端 API。目前前端契約未提供上述讀取或異動操作，本頁不以原型 seed 或瀏覽器狀態模擬成功結果。</p>
+      <section className="mt-6 rounded-xl border border-dashed border-[var(--line)] bg-white p-6" aria-labelledby="not-supported-heading">
+        <h2 id="not-supported-heading" className="ui-heading text-lg font-semibold">尚未提供的功能</h2>
+        <p className="mt-2 text-sm text-[var(--grey)]">目前 OpenAPI 尚無停用老師、活動彙總報表及批次管理端點；本頁不提供永久刪除，也不以 seed 或瀏覽器狀態模擬這些操作。</p>
       </section>
-      <aside className="mt-6 border-t border-[var(--line)] pt-5 text-sm text-[var(--grey)]"><p>使用者角色及資料由服務端判定。角色異動成功後需重新登入生效；後端不得指派停用角色，且會拒絕空集合、停用帳號角色異動、最後角色／最後有效系統管理者移除及自我升權。</p><p className="mt-2">邀請 Email 實際送達仍依後端 outbox 設定與寄送流程；建立回應不含邀請 Token 或密碼。此頁成功提示只代表 API 成功回覆，不單獨證明郵件送達。</p></aside>
+      <aside className="mt-6 border-t border-[var(--line)] pt-5 text-sm text-[var(--grey)]"><p>每項操作均由服務端逐次驗證權限與資料狀態；角色變更在重新登入後生效。更新使用明細的 `updatedAt` 樂觀鎖，遇到版本衝突須重新載入後再試。</p><p className="mt-2">邀請重發與密碼重設提示只代表後端已排程／受理，不代表郵件已送達或密碼已變更。</p></aside>
     </main>
   );
+}
+
+function statusLabel(status: TeacherStatus) {
+  return ({ INVITED: "已邀請", ACTIVE: "使用中", DISABLED: "已停用" })[status];
 }
 
 function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: React.ReactNode }) {

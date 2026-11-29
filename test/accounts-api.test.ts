@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_BASE } from "@/lib/api/client";
-import { createTeacher, replaceTeacherRoles } from "@/lib/api/accounts";
+import {
+  createTeacher,
+  getTeacher,
+  listTeachers,
+  reactivateTeacher,
+  replaceTeacherRoles,
+  requestTeacherPasswordReset,
+  resendTeacherInvitation,
+  updateTeacher,
+} from "@/lib/api/accounts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -143,5 +152,78 @@ describe("Accounts API service", () => {
       code: "LAST_EFFECTIVE_SYSTEM_ADMIN_REQUIRED",
       status: 409,
     });
+  });
+
+  it("lists teachers with the documented search, filter, paging, and sort query", async () => {
+    const result = { items: [], page: 2, limit: 10, totalItems: 0, totalPages: 0, hasNextPage: false };
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(result));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await listTeachers({
+      search: "王 小明 & 教師",
+      status: "INVITED",
+      page: 2,
+      limit: 10,
+      sortBy: "email",
+      sortDirection: "asc",
+    })).toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_BASE}/teachers?search=%E7%8E%8B+%E5%B0%8F%E6%98%8E+%26+%E6%95%99%E5%B8%AB&status=INVITED&page=2&limit=10&sortBy=email&sortDirection=asc`,
+      expect.objectContaining({ method: "GET", credentials: "include" }),
+    );
+  });
+
+  it("gets teacher details as raw JSON", async () => {
+    const result = { accountId: "teacher/1", status: "ACTIVE", roleCodes: ["TEACHER"] };
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(result));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await getTeacher("teacher/1")).toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_BASE}/teachers/teacher%2F1`,
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("updates teacher details with the optimistic-lock timestamp and CSRF token", async () => {
+    const result = { accountId: "id", status: "ACTIVE", updatedAt: "2026-11-28T00:00:00.000Z" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ csrfToken: "test-token" }))
+      .mockResolvedValueOnce(response(result));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(updateTeacher("id", {
+      expectedUpdatedAt: result.updatedAt,
+      name: "New Name",
+      phone: null,
+    })).resolves.toEqual(result);
+    const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_BASE}/teachers/id`);
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(String(init.body))).toEqual({
+      expectedUpdatedAt: result.updatedAt,
+      name: "New Name",
+      phone: null,
+    });
+    expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("test-token");
+  });
+
+  it.each([
+    ["reactivate", reactivateTeacher, "/reactivate", "POST", { accountId: "account-1", status: "ACTIVE" }, 200],
+    ["resend invitation", resendTeacherInvitation, "/invitation/resend", "POST", { status: "QUEUED", inviteExpiresAt: "2026-12-05T12:00:00.000Z" }, 202],
+    ["request password reset", requestTeacherPasswordReset, "/password-reset", "POST", { message: "If eligible, instructions will be sent." }, 202],
+  ] as const)("calls the CSRF-protected %s endpoint", async (_name, request, suffix, method, result, status) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ csrfToken: "test-token" }))
+      .mockResolvedValueOnce(response(result, status));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(request("account-1")).resolves.toEqual(result);
+    const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_BASE}/teachers/account-1${suffix}`);
+    expect(init.method).toBe(method);
+    expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("test-token");
   });
 });

@@ -87,3 +87,33 @@
 - `lib/api/accounts.ts` 新增 CSRF 保護的 `createTeacher`，沿用既有 `replaceTeacherRoles`。
 - `docs/M03-acceptance-checklist.md` 依需求文件 39 個 Gherkin 情境逐項追溯，註明前端/後端/跨模組驗收界線。現有後端缺少清單搜尋、明細、編輯、帳號狀態、重邀、管理者重設、活動報表、批次 API，因此完整 M03 尚未通過驗收；邀請 outbox 真實寄送亦尚待整合驗證。
 - focused `npx vitest run test/accounts-api.test.ts test/teachers-page.test.tsx`：PASS，2 檔／11 項。`npm test`：PASS，10 檔／63 項；`npm run typecheck`、`npm run lint:check`、`npm run build`：PASS。僅有 Vitest/Vite 設定載入 ESM/CommonJS 的非阻斷警告。`git diff --check`：PASS。未跑 browser/backend integration，後端服務未作為此驗證範圍。
+
+# Task: Sync teacher management UI with live OpenAPI
+
+## Acceptance criteria
+- [x] Align teacher API services and management UI with `http://localhost:3000/openapi.json`.
+- [x] Cover supported listing, detail, update, role assignment, reactivate, invitation resend, and admin password-reset operations without inventing unavailable APIs.
+- [x] Correct M03 acceptance notes about currently available backend endpoints.
+- [x] Add focused API/UI regression tests and run verification.
+
+## Checklist
+- [x] Reconfirm live OpenAPI routes, query/body/response shapes, CSRF requirements, and error semantics.
+- [x] Extend `lib/api/accounts.ts` with typed wrappers using existing client/CSRF conventions.
+- [x] Update `/admin/teachers` for real list/search/pagination/detail and supported mutations, including loading/empty/error states.
+- [x] Update focused tests and M03 acceptance checklist.
+- [x] Run targeted tests, full test suite, typecheck, lint, build, and `git diff --check`.
+
+## Working notes
+- Live spec is OpenAPI 3.0.0, `SmartLearning Backend API` 0.0.1; teacher routes match backend-generated `dist/openapi.json`.
+- Backend contract is authoritative; do not add a duplicate OpenAPI artifact to the frontend.
+- Do not claim support for deactivate, activity reports, or batch operations: no such routes were found in the live contract.
+- Role replacement accepts a complete role set. Fetch current detail before submitting to avoid overwriting unobserved roles; update uses `expectedUpdatedAt`.
+- Resend invitation/password reset responses indicate queued/accepted handling, not delivery or completed password change.
+
+## Results
+- `http://localhost:3000/openapi.json` was confirmed as the authoritative live backend spec (OpenAPI 3.0.0, version 0.0.1); its teacher routes matched backend-generated `dist/openapi.json`.
+- Extended `lib/api/accounts.ts` with typed wrappers for listing/search/pagination/sort, detail, optimistic-lock profile update, create, complete role-set replacement, reactivate, invitation resend, and admin password reset. All management mutations use the shared CSRF flow and raw JSON response handling.
+- Reworked `/admin/teachers` to use the real list/detail APIs and expose supported actions with loading, empty, error, and pending states. It does not provide unsupported disable/activity/batch actions; disabled accounts cannot be role-updated or password-reset from this UI. Reset/resend messages do not claim delivery or completion.
+- Updated `docs/M03-acceptance-checklist.md` and `docs/api-collaboration.md` to reflect the live contract; no duplicate OpenAPI snapshot added. Preserved historical task notes in `tasks/todo.md` and recorded a task-tracker preservation lesson.
+- `npx vitest run test/accounts-api.test.ts test/teachers-page.test.tsx`: PASS (2 files, 22 tests). `npm test`: PASS (10 files, 74 tests). `npm run typecheck`, `npm run lint:check`, and `npm run build`: PASS. Build produced 10 static routes. Only the existing non-blocking Vite config-loader warning appeared.
+- `git diff --check`: PASS.

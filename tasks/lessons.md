@@ -13,3 +13,10 @@
 - **Detection signal:** A bearer credential appears in a URL query parameter, even if the page later calls `history.replaceState`.
 - **Prevention rule:** Deliver one-time reset credentials in a URL fragment, which is excluded from the HTTP request target and referrer; parse it client-side, scrub the current history entry immediately, and keep the same token out of UI text, logs, and persistent storage.
 - **Tripwire:** Reset-link tests must assert the token is absent from `URL.search` and present only in `URL.hash`; frontend tests must assert fragment parsing, URL scrubbing, and rejection of query-token links.
+
+## Preserve existing task history when adding a task
+
+- **Failure mode:** Replacing `tasks/todo.md` to start a new task would have erased completed task records.
+- **Detection signal:** A large deletion count in `git diff --stat` after editing the task tracker.
+- **Prevention rule:** Read and preserve existing task history; append a new task section rather than replacing the file.
+- **Tripwire:** Before finishing a task-tracker edit, compare `git diff --stat` and confirm prior completed sections remain.

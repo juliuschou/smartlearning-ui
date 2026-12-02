@@ -5,7 +5,9 @@ import TeacherManagementPage from "@/app/admin/teachers/page";
 import { ApiRequestError } from "@/lib/api/client";
 import {
   createTeacher,
+  executeTeacherBatch,
   getTeacher,
+  listTeacherActivities,
   listTeachers,
   reactivateTeacher,
   replaceTeacherRoles,
@@ -15,12 +17,17 @@ import {
 } from "@/lib/api/accounts";
 import { getLoginSession } from "@/lib/api/auth";
 
-const { replace } = vi.hoisted(() => ({ replace: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
+const { replace, router } = vi.hoisted(() => {
+  const replace = vi.fn();
+  return { replace, router: { replace } };
+});
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/lib/api/auth", () => ({ getLoginSession: vi.fn() }));
 vi.mock("@/lib/api/accounts", () => ({
   createTeacher: vi.fn(),
+  executeTeacherBatch: vi.fn(),
   getTeacher: vi.fn(),
+  listTeacherActivities: vi.fn(),
   listTeachers: vi.fn(),
   reactivateTeacher: vi.fn(),
   replaceTeacherRoles: vi.fn(),
@@ -54,7 +61,9 @@ const emptyList = { items: [], page: 1, limit: 20, totalItems: 0, totalPages: 0,
 beforeEach(() => {
   vi.mocked(getLoginSession).mockResolvedValue({} as never);
   vi.mocked(createTeacher).mockReset();
+  vi.mocked(executeTeacherBatch).mockReset();
   vi.mocked(getTeacher).mockReset().mockResolvedValue(teacherDetail);
+  vi.mocked(listTeacherActivities).mockReset().mockResolvedValue(emptyList);
   vi.mocked(listTeachers).mockReset().mockResolvedValue(emptyList);
   vi.mocked(reactivateTeacher).mockReset();
   vi.mocked(replaceTeacherRoles).mockReset();
@@ -181,6 +190,94 @@ describe("TeacherManagementPage", () => {
     await user.click(screen.getByRole("button", { name: "檢視／管理" }));
     expect(await screen.findByText(/Email 已驗證/)).toBeTruthy();
     expect(getTeacher).toHaveBeenCalledWith(created.accountId);
+  });
+
+  it("renders activity aggregates without leaderboard or personal fields", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listTeachers).mockResolvedValue({
+      items: [{
+        accountId: created.accountId,
+        status: "ACTIVE",
+        name: created.name,
+        accountName: created.accountName,
+        email: created.email,
+        updatedAt: teacherDetail.updatedAt,
+      }],
+      page: 1,
+      limit: 20,
+      totalItems: 1,
+      totalPages: 1,
+      hasNextPage: false,
+    });
+    vi.mocked(listTeacherActivities).mockResolvedValue({
+      items: [{
+        activityId: "activity-1",
+        title: "第一次測驗",
+        activityDate: "2026-11-28T12:00:00.000Z",
+        status: "ENDED",
+        joinedCount: 12,
+        summary: { overallCorrectRate: 0.75, overallCompletionRate: 0.5, textFeedbackCount: 2 },
+        questions: [{
+          questionId: "question-1",
+          questionNumber: 1,
+          questionType: "SINGLE_CHOICE",
+          eligibleCount: 12,
+          answeredCount: 10,
+          correctRate: 0.8,
+          answerDistribution: [{ option: "A", count: 8 }],
+        }],
+      } as never],
+      page: 1,
+      limit: 20,
+      totalItems: 1,
+      totalPages: 1,
+      hasNextPage: false,
+    });
+    render(<TeacherManagementPage />);
+    await screen.findByText(created.accountName);
+    await user.click(screen.getByRole("button", { name: "檢視／管理" }));
+
+    expect(await screen.findByText("第一次測驗")).toBeTruthy();
+    expect(screen.getByText(/整體正確率：75%・完成率：50%/)).toBeTruthy();
+    expect(screen.getByText(/文字回饋：2・題目數：1/)).toBeTruthy();
+    expect(screen.queryByText(/排行榜第|個人分數：|個人排名/)).toBeNull();
+  });
+
+  it("submits the selected teachers as a stable batch request and reports completion", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listTeachers).mockResolvedValue({
+      items: [{
+        accountId: created.accountId,
+        status: "ACTIVE",
+        name: created.name,
+        accountName: created.accountName,
+        email: created.email,
+        updatedAt: teacherDetail.updatedAt,
+      }],
+      page: 1,
+      limit: 20,
+      totalItems: 1,
+      totalPages: 1,
+      hasNextPage: false,
+    });
+    vi.mocked(executeTeacherBatch).mockResolvedValue({
+      batchId: "batch-1",
+      operation: "ENABLE",
+      status: "COMPLETED",
+      itemCount: 1,
+      items: [{ accountId: created.accountId, status: "APPLIED" }],
+    });
+    render(<TeacherManagementPage />);
+    await screen.findByText(created.accountName);
+    await user.click(screen.getByLabelText(`選取 ${created.name}`));
+    await user.selectOptions(screen.getByLabelText("批次操作"), "ENABLE");
+    await user.click(screen.getByRole("button", { name: "執行批次（1）" }));
+
+    await waitFor(() => expect(executeTeacherBatch).toHaveBeenCalledWith(
+      { operation: "ENABLE", items: [{ accountId: created.accountId }] },
+      expect.any(String),
+    ));
+    expect((await screen.findByRole("status")).textContent).toContain("批次完成：1 筆已套用。");
   });
 
   it("updates teacher basics with the selected optimistic-lock version", async () => {

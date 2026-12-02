@@ -2,21 +2,27 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError } from "@/lib/api/client";
 import { getLoginSession } from "@/lib/api/auth";
 import {
   createTeacher,
+  disableTeacher,
+  executeTeacherBatch,
   getTeacher,
+  listTeacherActivities,
   listTeachers,
   reactivateTeacher,
   replaceTeacherRoles,
   requestTeacherPasswordReset,
   resendTeacherInvitation,
   updateTeacher,
+  type TeacherActivityListResponse,
   type TeacherDetail,
   type TeacherListResponse,
   type TeacherQuery,
+  type TeacherBatchOperation,
+  type TeacherBatchRequest,
   type TeacherSortField,
   type TeacherStatus,
 } from "@/lib/api/accounts";
@@ -80,8 +86,21 @@ export default function TeacherManagementPage() {
   const [operationPending, setOperationPending] = useState("");
   const [operationMessage, setOperationMessage] = useState("");
   const [operationError, setOperationError] = useState("");
+  const [activities, setActivities] = useState<TeacherActivityListResponse | null>(null);
+  const [activitiesLoading, setActivitiesLoading] = useState(false);
+  const [activitiesError, setActivitiesError] = useState("");
+  const detailRequestId = useRef(0);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
+  const [batchOperation, setBatchOperation] = useState<TeacherBatchOperation>("DISABLE");
+  const [batchRoleCodes, setBatchRoleCodes] = useState<RoleCode[]>(["TEACHER"]);
+  const [batchPending, setBatchPending] = useState(false);
+  const [batchMessage, setBatchMessage] = useState("");
+  const [batchError, setBatchError] = useState("");
+  const batchRetry = useRef<{ body: TeacherBatchRequest; key: string } | null>(null);
 
   const loadList = useCallback(async (nextQuery: TeacherQuery) => {
+    setSelectedBatchIds([]);
+    batchRetry.current = null;
     setListLoading(true);
     setListError("");
     try {
@@ -97,21 +116,38 @@ export default function TeacherManagementPage() {
   }, [router]);
 
   const loadDetail = useCallback(async (accountId: string) => {
+    const requestId = ++detailRequestId.current;
     setSelected(null);
     setRoleCodes([]);
+    setActivities(null);
+    setActivitiesError("");
     setDetailLoading(true);
+    setActivitiesLoading(true);
     setDetailError("");
     setOperationError("");
     setOperationMessage("");
     try {
       const detail = await getTeacher(accountId);
+      if (requestId !== detailRequestId.current) return;
       setSelected(detail);
       setRoleCodes(detail.roleCodes);
+      try {
+        const report = await listTeacherActivities(accountId);
+        if (requestId === detailRequestId.current) setActivities(report);
+      } catch (activityError) {
+        if (requestId === detailRequestId.current) {
+          setActivitiesError(messageFor(activityError, "載入活動彙總"));
+        }
+      }
     } catch (error) {
+      if (requestId !== detailRequestId.current) return;
       if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
       else setDetailError(messageFor(error, "載入老師明細"));
     } finally {
-      setDetailLoading(false);
+      if (requestId === detailRequestId.current) {
+        setDetailLoading(false);
+        setActivitiesLoading(false);
+      }
     }
   }, [router]);
 
@@ -234,9 +270,10 @@ export default function TeacherManagementPage() {
     }
   }
 
-  async function performOperation(kind: "reactivate" | "resend" | "reset") {
+  async function performOperation(kind: "reactivate" | "resend" | "reset" | "disable") {
     if (!selected || operationPending) return;
-    const labels = { reactivate: "重新啟用", resend: "重發邀請", reset: "發起密碼重設" };
+    if (kind === "disable" && !window.confirm("停用後將撤銷登入憑證並結束目前進行中的活動；歷史資料會保留。確定停用此老師？")) return;
+    const labels = { reactivate: "重新啟用", resend: "重發邀請", reset: "發起密碼重設", disable: "停用老師" };
     setOperationPending(kind);
     setOperationError("");
     setOperationMessage("");
@@ -248,6 +285,9 @@ export default function TeacherManagementPage() {
       } else if (kind === "resend") {
         const result = await resendTeacherInvitation(selected.accountId);
         successMessage = `新邀請郵件已排程，效期至 ${new Date(result.inviteExpiresAt).toLocaleString("zh-TW")}；排程不代表郵件已送達。`;
+      } else if (kind === "disable") {
+        const result = await disableTeacher(selected.accountId);
+        successMessage = `老師已停用；已結束 ${result.endedSessionIds.length} 場進行中的活動，歷史資料保留。`;
       } else {
         await requestTeacherPasswordReset(selected.accountId);
         successMessage = "密碼重設請求已受理；符合條件時，系統會寄送重設指示。";
@@ -260,6 +300,58 @@ export default function TeacherManagementPage() {
       else setOperationError(messageFor(error, labels[kind]));
     } finally {
       setOperationPending("");
+    }
+  }
+
+  async function loadActivityPage(page: number) {
+    if (!selected || activitiesLoading) return;
+    setActivitiesLoading(true);
+    setActivitiesError("");
+    try {
+      setActivities(await listTeacherActivities(selected.accountId, { page, limit: activities?.limit ?? 20 }));
+    } catch (error) {
+      setActivitiesError(messageFor(error, "載入活動彙總"));
+    } finally {
+      setActivitiesLoading(false);
+    }
+  }
+
+  async function submitBatch(retry = false) {
+    if (batchPending) return;
+    let operation = batchRetry.current;
+    if (!retry || !operation) {
+      if (selectedBatchIds.length === 0) return;
+      if (batchOperation === "ASSIGN_ROLES" && batchRoleCodes.length === 0) {
+        setBatchError("請至少選擇一個角色。");
+        return;
+      }
+      const body: TeacherBatchRequest = {
+        operation: batchOperation,
+        items: selectedBatchIds.map((accountId) => ({
+          accountId,
+          ...(batchOperation === "ASSIGN_ROLES" ? { roleCodes: batchRoleCodes } : {}),
+        })),
+      };
+      if ((batchOperation === "DISABLE" || batchOperation === "RESEND_INVITATION") &&
+        !window.confirm(`確定對 ${body.items.length} 位老師執行「${batchOperation}」？`)) return;
+      operation = { body, key: window.crypto.randomUUID() };
+      batchRetry.current = operation;
+    }
+    setBatchPending(true);
+    setBatchError("");
+    setBatchMessage("");
+    try {
+      const result = await executeTeacherBatch(operation.body, operation.key);
+      setBatchMessage(`批次完成：${result.itemCount} 筆已套用。`);
+      setSelectedBatchIds([]);
+      batchRetry.current = null;
+      await loadList(query);
+      if (selected) await loadDetail(selected.accountId);
+    } catch (error) {
+      setBatchError(messageFor(error, "批次管理"));
+      // Keep the exact body/key so a network-ambiguous retry replays safely.
+    } finally {
+      setBatchPending(false);
     }
   }
 
@@ -307,17 +399,28 @@ export default function TeacherManagementPage() {
           <table className="w-full min-w-[720px] border-collapse text-left text-sm">
             <thead><tr className="border-b border-[var(--line)] text-[var(--grey)]">
               {([["name", "姓名"], ["accountName", "帳號名稱"], ["email", "Email"], ["status", "狀態"]] as [TeacherSortField, string][]).map(([field, label]) => <th className="px-3 py-3 font-medium" key={field}><button className="underline-offset-4 hover:underline" onClick={() => changeSort(field)} type="button">{label}{query.sortBy === field ? (query.sortDirection === "asc" ? " ↑" : " ↓") : ""}</button></th>)}
-              <th className="px-3 py-3 font-medium">更新時間</th><th className="px-3 py-3 font-medium">操作</th>
+              <th className="px-3 py-3 font-medium">選取</th><th className="px-3 py-3 font-medium">更新時間</th><th className="px-3 py-3 font-medium">操作</th>
             </tr></thead>
             <tbody>
               {teachers?.items.map((teacher) => <tr className="border-b border-[var(--line)] last:border-0" key={teacher.accountId}>
-                <td className="px-3 py-3">{teacher.name}</td><td className="px-3 py-3">{teacher.accountName}</td><td className="px-3 py-3">{teacher.email}</td><td className="px-3 py-3">{statusLabel(teacher.status)}</td><td className="px-3 py-3"><time dateTime={teacher.updatedAt}>{new Date(teacher.updatedAt).toLocaleDateString("zh-TW")}</time></td>
+                <td className="px-3 py-3">{teacher.name}</td><td className="px-3 py-3">{teacher.accountName}</td><td className="px-3 py-3">{teacher.email}</td><td className="px-3 py-3">{statusLabel(teacher.status)}</td><td className="px-3 py-3"><input aria-label={`選取 ${teacher.name}`} checked={selectedBatchIds.includes(teacher.accountId)} disabled={batchPending || (selectedBatchIds.length >= 100 && !selectedBatchIds.includes(teacher.accountId))} onChange={(event) => setSelectedBatchIds((current) => event.target.checked ? [...current, teacher.accountId] : current.filter((id) => id !== teacher.accountId))} type="checkbox" /></td><td className="px-3 py-3"><time dateTime={teacher.updatedAt}>{new Date(teacher.updatedAt).toLocaleDateString("zh-TW")}</time></td>
                 <td className="px-3 py-3"><button className="ui-link underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => void loadDetail(teacher.accountId)} type="button">檢視／管理</button></td>
               </tr>)}
-              {!listLoading && teachers?.items.length === 0 ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={6}>沒有符合條件的老師。</td></tr> : null}
-              {listLoading && !teachers ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={6}>正在載入老師清單…</td></tr> : null}
+              {!listLoading && teachers?.items.length === 0 ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={7}>沒有符合條件的老師。</td></tr> : null}
+              {listLoading && !teachers ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={7}>正在載入老師清單…</td></tr> : null}
             </tbody>
           </table>
+        </div>
+        <div className="mt-4 flex flex-wrap items-end gap-3 rounded-md bg-white p-4">
+          <label className="text-sm">批次操作<select className={`${fieldClass} mt-1`} value={batchOperation} onChange={(event) => { setBatchOperation(event.target.value as TeacherBatchOperation); batchRetry.current = null; setBatchError(""); setBatchMessage(""); }}>
+            <option value="ENABLE">重新啟用</option><option value="DISABLE">停用</option><option value="RESEND_INVITATION">重發邀請</option><option value="ASSIGN_ROLES">指派角色</option>
+          </select></label>
+          {batchOperation === "ASSIGN_ROLES" ? <fieldset className="flex gap-3 text-sm"><legend className="sr-only">批次指派角色</legend>{roles.map((role) => <label key={role.code} className="flex items-center gap-1"><input checked={batchRoleCodes.includes(role.code)} onChange={(event) => { setBatchRoleCodes((current) => event.target.checked ? [...current, role.code] : current.filter((code) => code !== role.code)); batchRetry.current = null; setBatchError(""); setBatchMessage(""); }} type="checkbox" />{role.name}</label>)}</fieldset> : null}
+          <button className={buttonClass} disabled={batchPending || selectedBatchIds.length === 0} onClick={() => void submitBatch()} type="button">{batchPending ? "批次處理中…" : `執行批次（${selectedBatchIds.length}）`}</button>
+          {batchRetry.current ? <button className={buttonClass} disabled={batchPending} onClick={() => void submitBatch(true)} type="button">使用相同請求安全重試</button> : null}
+          {batchError ? <p className="w-full text-sm text-[var(--cinnabar)]" role="alert">{batchError}；可使用相同請求安全重試。</p> : null}
+          {batchMessage ? <p className="w-full text-sm text-[var(--pine)]" role="status">{batchMessage}</p> : null}
+          <p className="w-full text-xs text-[var(--grey)]">選取僅套用目前頁面；服務端限制每批 1–100 筆並原子驗證。失敗時不顯示部分成功。</p>
         </div>
         {teachers ? <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm"><span>第 {teachers.page} / {Math.max(teachers.totalPages, 1)} 頁・每頁 {teachers.limit} 筆</span><div className="flex gap-2"><button className={buttonClass} disabled={listLoading || query.page === 1} onClick={() => void loadList({ ...query, page: Math.max(1, (query.page ?? 1) - 1) })} type="button">上一頁</button><button className={buttonClass} disabled={listLoading || !teachers.hasNextPage} onClick={() => void loadList({ ...query, page: (query.page ?? 1) + 1 })} type="button">下一頁</button></div></div> : null}
       </section>
@@ -362,6 +465,7 @@ export default function TeacherManagementPage() {
               {selected.status === "DISABLED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("reactivate")} type="button">{operationPending === "reactivate" ? "啟用中…" : "重新啟用"}</button> : null}
               {selected.status === "INVITED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("resend")} type="button">{operationPending === "resend" ? "排程中…" : "重發邀請"}</button> : null}
               {selected.status !== "DISABLED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("reset")} type="button">{operationPending === "reset" ? "送出中…" : "發起密碼重設"}</button> : null}
+              {selected.status !== "DISABLED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("disable")} type="button">{operationPending === "disable" ? "停用中…" : "停用老師"}</button> : null}
             </div>
             {operationError ? <p className="text-sm text-[var(--cinnabar)]" role="alert">{operationError}</p> : null}
             {operationMessage ? <p className="text-sm text-[var(--pine)]" role="status">{operationMessage}</p> : null}
@@ -369,9 +473,26 @@ export default function TeacherManagementPage() {
         </section>
       </div>
 
+      {selected ? <section className="mt-6 rounded-xl border border-[var(--line)] bg-[var(--card)] p-6" aria-labelledby="activities-heading">
+        <h2 id="activities-heading" className="ui-heading text-lg font-semibold">活動彙總</h2>
+        <p className="mt-1 text-sm text-[var(--grey)]">僅顯示彙總統計，不包含個別作答內容、個人分數或排名。</p>
+        {activitiesLoading ? <p className="mt-3" aria-live="polite">正在載入活動彙總…</p> : null}
+        {activitiesError ? <p className="mt-3 text-sm text-[var(--cinnabar)]" role="alert">{activitiesError}</p> : null}
+        {!activitiesLoading && !activitiesError && activities?.items.length === 0 ? <p className="mt-3 text-sm text-[var(--grey)]">目前沒有活動紀錄。</p> : null}
+        <ul className="mt-4 grid gap-3 md:grid-cols-2">{activities?.items.map((activity) => <li key={activity.activityId} className="rounded-md bg-white p-4 text-sm">
+          <h3 className="font-medium">{activity.title}</h3><p className="mt-1">狀態：{activity.status}・參與人數：{activity.joinedCount}</p>
+          <p>整體正確率：{activity.summary.overallCorrectRate === null ? "—" : `${Math.round(activity.summary.overallCorrectRate * 100)}%`}・完成率：{activity.summary.overallCompletionRate === null ? "—" : `${Math.round(activity.summary.overallCompletionRate * 100)}%`}</p>
+          <p>文字回饋：{activity.summary.textFeedbackCount}・題目數：{activity.questions.length}</p>
+          <ul className="mt-2 space-y-1 border-t border-[var(--line)] pt-2">{activity.questions.map((question) => <li key={question.questionId}>
+            第 {question.questionNumber} 題：作答 {question.answeredCount}/{question.eligibleCount}・正確率 {question.correctRate === null ? "—" : `${Math.round(question.correctRate * 100)}%`}
+            {question.answerDistribution.length ? <span>・選項分布 {question.answerDistribution.map((option) => `${option.option} ${option.count}`).join("、")}</span> : null}
+          </li>)}</ul>
+        </li>)}</ul>
+        {activities && activities.totalPages > 1 ? <div className="mt-4 flex items-center justify-end gap-2 text-sm"><span>活動第 {activities.page} / {activities.totalPages} 頁</span><button className={buttonClass} disabled={activitiesLoading || activities.page <= 1} onClick={() => void loadActivityPage(activities.page - 1)} type="button">上一頁</button><button className={buttonClass} disabled={activitiesLoading || !activities.hasNextPage} onClick={() => void loadActivityPage(activities.page + 1)} type="button">下一頁</button></div> : null}
+      </section> : null}
       <section className="mt-6 rounded-xl border border-dashed border-[var(--line)] bg-white p-6" aria-labelledby="not-supported-heading">
-        <h2 id="not-supported-heading" className="ui-heading text-lg font-semibold">尚未提供的功能</h2>
-        <p className="mt-2 text-sm text-[var(--grey)]">目前 OpenAPI 尚無停用老師、活動彙總報表及批次管理端點；本頁不提供永久刪除，也不以 seed 或瀏覽器狀態模擬這些操作。</p>
+        <h2 id="not-supported-heading" className="ui-heading text-lg font-semibold">資料保留與服務限制</h2>
+        <p className="mt-2 text-sm text-[var(--grey)]">本頁不提供永久刪除。M07 尚無控制/作答 handler，因此活動狀態終止後的後續操作拒絕行為仍需跨模組驗收；活動統計僅呈現彙總資料。</p>
       </section>
       <aside className="mt-6 border-t border-[var(--line)] pt-5 text-sm text-[var(--grey)]"><p>每項操作均由服務端逐次驗證權限與資料狀態；角色變更在重新登入後生效。更新使用明細的 `updatedAt` 樂觀鎖，遇到版本衝突須重新載入後再試。</p><p className="mt-2">邀請重發與密碼重設提示只代表後端已排程／受理，不代表郵件已送達或密碼已變更。</p></aside>
     </main>

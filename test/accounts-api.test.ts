@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_BASE } from "@/lib/api/client";
 import {
   createTeacher,
+  disableTeacher,
+  executeTeacherBatch,
   getTeacher,
+  listTeacherActivities,
   listTeachers,
   reactivateTeacher,
   replaceTeacherRoles,
@@ -207,6 +210,39 @@ describe("Accounts API service", () => {
       phone: null,
     });
     expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("test-token");
+  });
+
+  it("reads activity summaries and encodes the teacher id", async () => {
+    const result = { items: [], page: 1, limit: 20, totalItems: 0, totalPages: 0, hasNextPage: false };
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(result));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(listTeacherActivities("teacher/1", { page: 2, limit: 10 })).resolves.toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API_BASE}/teachers/teacher%2F1/activities?page=2&limit=10`,
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("disables a teacher with CSRF protection", async () => {
+    const result = { accountId: "teacher-1", status: "DISABLED", endedSessionIds: ["session-1"] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ csrfToken: "test-token" }))
+      .mockResolvedValueOnce(response(result));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(disableTeacher("teacher-1")).resolves.toEqual(result);
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("test-token");
+  });
+
+  it("submits batches with CSRF and a durable idempotency key", async () => {
+    const result = { batchId: "b1", operation: "DISABLE", status: "COMPLETED", itemCount: 1, items: [] };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ csrfToken: "test-token" }))
+      .mockResolvedValueOnce(response(result));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(executeTeacherBatch({ operation: "DISABLE", items: [{ accountId: "teacher-1" }] }, "stable-key-123")).resolves.toEqual(result);
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBe("stable-key-123");
   });
 
   it.each([

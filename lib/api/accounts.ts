@@ -95,6 +95,56 @@ export type TeacherPasswordResetResponse = {
   message: string;
 };
 
+export type TeacherActivityQuery = { page?: number; limit?: number };
+export type TeacherActivityQuestion = {
+  questionId: string;
+  questionNumber: number;
+  questionType: "SINGLE_CHOICE" | "MULTIPLE_CHOICE" | "VOTE" | "OPEN_TEXT";
+  eligibleCount: number;
+  answeredCount: number;
+  correctRate: number | null;
+  answerDistribution: Array<{ option: string; count: number }>;
+};
+export type TeacherActivityItem = {
+  activityId: string;
+  title: string;
+  activityDate: string | null;
+  status: "NOT_STARTED" | "IN_PROGRESS" | "ENDED";
+  joinedCount: number;
+  summary: {
+    overallCorrectRate: number | null;
+    overallCompletionRate: number | null;
+    textFeedbackCount: number;
+  };
+  questions: TeacherActivityQuestion[];
+  leaderboardSummary: { published: boolean; entryCount: number | null };
+};
+export type TeacherActivityListResponse = {
+  items: TeacherActivityItem[];
+  page: number;
+  limit: number;
+  totalItems: number;
+  totalPages: number;
+  hasNextPage: boolean;
+};
+export type DisableTeacherResponse = {
+  accountId: string;
+  status: "DISABLED";
+  endedSessionIds: string[];
+};
+export type TeacherBatchOperation = "ENABLE" | "DISABLE" | "RESEND_INVITATION" | "ASSIGN_ROLES";
+export type TeacherBatchRequest = {
+  operation: TeacherBatchOperation;
+  items: Array<{ accountId: string; roleCodes?: RoleCode[] }>;
+};
+export type TeacherBatchResponse = {
+  batchId: string;
+  operation: TeacherBatchOperation;
+  status: "COMPLETED";
+  itemCount: number;
+  items: Array<{ accountId: string; status: "APPLIED" }>;
+};
+
 /** Accounts controller operations return raw JSON, not the API envelope. */
 export async function listTeachers(query: TeacherQuery = {}): Promise<TeacherListResponse> {
   const params = new URLSearchParams();
@@ -108,6 +158,44 @@ export async function listTeachers(query: TeacherQuery = {}): Promise<TeacherLis
 
 export async function getTeacher(accountId: string): Promise<TeacherDetail> {
   return apiRequest<TeacherDetail>(`/teachers/${encodeURIComponent(accountId)}`, { responseFormat: "plain" });
+}
+
+export async function listTeacherActivities(
+  accountId: string,
+  query: TeacherActivityQuery = {},
+): Promise<TeacherActivityListResponse> {
+  const params = new URLSearchParams();
+  for (const key of ["page", "limit"] as const) {
+    const value = query[key];
+    if (value !== undefined) params.set(key, String(value));
+  }
+  const suffix = params.size ? `?${params.toString()}` : "";
+  return apiRequest<TeacherActivityListResponse>(
+    `/teachers/${encodeURIComponent(accountId)}/activities${suffix}`,
+    { responseFormat: "plain" },
+  );
+}
+
+export async function disableTeacher(accountId: string): Promise<DisableTeacherResponse> {
+  const { csrfToken } = await getCsrfToken();
+  return apiRequest<DisableTeacherResponse>(
+    `/teachers/${encodeURIComponent(accountId)}/disable`,
+    { method: "POST", csrfToken, responseFormat: "plain" },
+  );
+}
+
+export async function executeTeacherBatch(
+  body: TeacherBatchRequest,
+  idempotencyKey: string,
+): Promise<TeacherBatchResponse> {
+  const { csrfToken } = await getCsrfToken();
+  return apiRequest<TeacherBatchResponse>("/teachers/batch", {
+    method: "POST",
+    body,
+    csrfToken,
+    idempotencyKey,
+    responseFormat: "plain",
+  });
 }
 
 export async function updateTeacher(

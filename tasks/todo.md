@@ -117,3 +117,36 @@
 - Updated `docs/M03-acceptance-checklist.md` and `docs/api-collaboration.md` to reflect the live contract; no duplicate OpenAPI snapshot added. Preserved historical task notes in `tasks/todo.md` and recorded a task-tracker preservation lesson.
 - `npx vitest run test/accounts-api.test.ts test/teachers-page.test.tsx`: PASS (2 files, 22 tests). `npm test`: PASS (10 files, 74 tests). `npm run typecheck`, `npm run lint:check`, and `npm run build`: PASS. Build produced 10 static routes. Only the existing non-blocking Vite config-loader warning appeared.
 - `git diff --check`: PASS.
+
+# Task: 2026-11-29 M03 frontend completion against spec and prototype
+
+## Acceptance criteria
+- [x] Integrate disable/delete-as-disable, teacher activity aggregate, and batch APIs without client-side data simulation.
+- [x] Provide confirmations, activity summaries, batch selection/outcomes, and safe same-request retry while retaining server-authoritative results.
+- [ ] Add broader UI coverage for batch retries, confirmation, request races, eligibility failures, and report privacy fields.
+- [x] Update M03 scenario traceability based on current backend/API/UI implementation and explicit M07 limitation.
+
+## Working notes
+- Teacher API now includes list/search/paging/sort, detail, create, edit, role replacement, reactivation, resend invitation, password-reset, disable, activity summaries, and batch request.
+- Batch UI selection is limited to 100 accounts on the current page. Failed requests retain the exact request body and idempotency key for explicit retry.
+- Detail/activity requests use an incrementing request identity to prevent stale responses from replacing a newer selection.
+- Backend implementation of M07 stop/answer handlers remains absent; ENDED state alone does not prove subsequent control/answer requests are rejected.
+- Database-backed backend tests are not run: backend test setup may invoke `migrate deploy`; user authorization and a fresh isolated disposable DB are required first.
+
+## Results
+- Added CSRF-protected disable and batch API wrappers plus paginated teacher activity wrapper; batch sends `Idempotency-Key` via the shared client.
+- Teacher page now supports single-account disable confirmation, paginated aggregate activity/question summaries, current-page batch selection (1–100), four batch operation choices, role selection, whole-batch result messaging, and exact body/key retry after errors. It avoids displaying individual answers, scores, or leaderboard entries.
+- Fixed stale detail/activity response overwrite by clearing prior summaries and ignoring responses from older selection requests.
+- Updated M03 checklist and API collaboration notes; 39 normative scenarios retained. OpenAPI docs now note M07 control/answer enforcement as an integration blocker.
+- Backend `npm run typecheck`: PASS. Backend `npm run openapi:export`, `npm run openapi:names:check`, and `npm run openapi:client:check`: PASS. Backend `npm run lint:check`: FAIL due to Prettier formatting diagnostics across changed files; automatic formatter overwrite was denied by the execution policy, so source was left intact. Backend account tests remain blocked pending explicit DB-test approval and isolated disposable DB preflight.
+- Frontend `npx vitest run test/accounts-api.test.ts test/teachers-page.test.tsx`: PASS (2 files/27 tests); `npm run typecheck`: PASS; `npm run lint:check`: PASS; `npm run build`: PASS (Next.js compiled and generated 10/10 pages). The last batch-control message-clear adjustment was followed by another targeted run: PASS (2 files/27 tests). Only the existing Vite CommonJS/ESM config warning appeared on Vitest. `git diff --check` in both repositories: PASS. No DB, migration, Docker, commit, push, or deployment was performed.
+
+## 2026-11-30 老師邀請啟用頁
+
+- [x] 新增公開 `/invite`，僅在明確提交後使用既有 CSRF 契約啟用帳號。
+- [x] 加入 fragment、表單、重複送出與錯誤回覆的 mock 驗收。
+- [x] 驗證 auth 測試（26/26）、指定檔案 lint、typecheck 與 `git diff --check`。
+
+範圍：前端頁面與 API 呼叫；不變更環境、資料庫或實際寄信。
+
+結果：`app/invite/page.tsx` 與 `lib/api/auth.ts` 已接通 mock 驗收。未執行真實啟用或 SMTP 寄信。

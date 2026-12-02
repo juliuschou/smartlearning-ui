@@ -113,6 +113,14 @@ export function resetPassword(body: ResetPasswordRequest): Promise<void> {
   });
 }
 
+export function activateTeacherInvitation(body: ResetPasswordRequest): Promise<void> {
+  return apiRequestWithCsrf<void>("/auth/invitation/activate", {
+    method: "POST",
+    body,
+    responseFormat: "plain",
+  });
+}
+
 export function changeOwnPassword(
   body: ChangeOwnPasswordRequest,
 ): Promise<void> {

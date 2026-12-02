@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import "@testing-library/jest-dom/vitest";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/lib/api/client";
 import {
+  activateTeacherInvitation,
   changeOwnPassword,
   getLoginSession,
   getOwnProfile,
@@ -14,6 +15,7 @@ import {
   resetPassword,
   updateOwnProfile,
 } from "@/lib/api/auth";
+import InvitePage from "@/app/invite/page";
 import LoginPage from "@/app/login/page";
 import ForgotPasswordPage from "@/app/forgot-password/page";
 import ResetPasswordPage from "@/app/reset-password/page";
@@ -29,6 +31,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/api/auth", () => ({
+  activateTeacherInvitation: vi.fn(),
   changeOwnPassword: vi.fn(),
   getLoginSession: vi.fn(),
   getOwnProfile: vi.fn(),
@@ -309,5 +312,75 @@ describe("M01 protected account screen", () => {
       currentPassword: "old-password",
       newPassword: "new-password",
     });
+  });
+});
+
+describe("teacher invitation activation", () => {
+  const token = "a".repeat(43);
+  const activate = vi.mocked(activateTeacherInvitation);
+
+  function openInvite() {
+    window.history.replaceState({ keep: true }, "", `/invite#token=${token}`);
+    return render(<StrictMode><InvitePage /></StrictMode>);
+  }
+
+  function submit(password = "new-password", confirmation = password) {
+    const field = screen.getByLabelText(/新密碼（/);
+    fireEvent.change(field, { target: { value: password } });
+    fireEvent.change(screen.getByLabelText("確認新密碼"), { target: { value: confirmation } });
+    fireEvent.submit(field.closest("form")!);
+  }
+
+  it("scrubs the fragment and activates only once on explicit submit", async () => {
+    let finish!: () => void;
+    activate.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    openInvite();
+    expect(window.location.hash).toBe("");
+    expect(window.history.state).toEqual({ keep: true });
+    expect(activate).not.toHaveBeenCalled();
+    submit();
+    expect(screen.getByRole("button", { name: "啟用中…" })).toBeDisabled();
+    submit();
+    expect(activate).toHaveBeenCalledExactlyOnceWith({ token, newPassword: "new-password" });
+    finish();
+    expect(await screen.findByText(/老師帳號已啟用/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "前往登入" })).toHaveAttribute("href", "/login");
+    expect(authMocks.login).not.toHaveBeenCalled();
+  });
+
+  it.each(["", `?token=${token}`, "#token=bad", `#token=${token}&token=${token}`])(
+    "rejects an unusable link (%s)",
+    (suffix) => {
+      window.history.replaceState(null, "", `/invite${suffix}`);
+      render(<InvitePage />);
+      expect(screen.getByRole("status")).toHaveTextContent("邀請連結無效");
+      expect(window.location.search + window.location.hash).toBe("");
+      expect(activate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects mismatched passwords without consuming the invitation", () => {
+    openInvite();
+    submit("new-password", "different-password");
+    expect(screen.getByRole("alert")).toHaveTextContent("不一致");
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [400, "無法使用此邀請連結"],
+    [403, "無法驗證這次請求"],
+    [503, "啟用服務暫時無法使用"],
+    [null, "無法確認啟用結果"],
+  ] as const)("shows safe copy and does not auto-retry (%s)", async (status, message) => {
+    const internal = "internal-error-details";
+    activate.mockRejectedValue(status === null ? new Error(internal) : new ApiRequestError({
+      code: "ERROR", message: internal, blocking: true,
+    }, status));
+    openInvite();
+    submit();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent(internal);
+    expect(activate).toHaveBeenCalledTimes(1);
   });
 });

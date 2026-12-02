@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_BASE } from "@/lib/api/client";
 import {
+  activateTeacherInvitation,
   changeOwnPassword,
   getLoginSession,
   getOwnProfile,
@@ -121,4 +122,22 @@ describe("Auth API service", () => {
       });
     }
   });
+});
+
+it("activates an invitation with CSRF and handles an empty response", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(response({ csrfToken: "test-csrf" }))
+    .mockResolvedValueOnce(response(undefined, 204));
+  vi.stubGlobal("fetch", fetchMock);
+  const body = { token: "a".repeat(43), newPassword: "new-password" };
+
+  await expect(activateTeacherInvitation(body)).resolves.toBeUndefined();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenNthCalledWith(1, `${API_BASE}/auth/csrf`, expect.anything());
+  expect(fetchMock).toHaveBeenNthCalledWith(2, `${API_BASE}/auth/invitation/activate`, expect.objectContaining({
+    method: "POST",
+    body: JSON.stringify(body),
+    credentials: "include",
+    headers: expect.objectContaining({ "X-CSRF-Token": "test-csrf" }),
+  }));
 });

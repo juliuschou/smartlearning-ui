@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ApiRequestError } from "@/lib/api/client";
 import { getLoginSession } from "@/lib/api/auth";
 import {
+  activateInvitedTeacher,
   createTeacher,
   disableTeacher,
   executeTeacherBatch,
@@ -270,16 +271,19 @@ export default function TeacherManagementPage() {
     }
   }
 
-  async function performOperation(kind: "reactivate" | "resend" | "reset" | "disable") {
+  async function performOperation(kind: "activate" | "reactivate" | "resend" | "reset" | "disable") {
     if (!selected || operationPending) return;
     if (kind === "disable" && !window.confirm("停用後將撤銷登入憑證並結束目前進行中的活動；歷史資料會保留。確定停用此老師？")) return;
-    const labels = { reactivate: "重新啟用", resend: "重發邀請", reset: "發起密碼重設", disable: "停用老師" };
+    const labels = { activate: "直接啟用", reactivate: "重新啟用", resend: "重發邀請", reset: "發起密碼重設", disable: "停用老師" };
     setOperationPending(kind);
     setOperationError("");
     setOperationMessage("");
     try {
       let successMessage: string;
-      if (kind === "reactivate") {
+      if (kind === "activate") {
+        await activateInvitedTeacher(selected.accountId);
+        successMessage = "帳號已設為使用中；Email 仍未驗證，老師仍須完成 Email 驗證才能登入。";
+      } else if (kind === "reactivate") {
         await reactivateTeacher(selected.accountId);
         successMessage = "帳號已重新啟用；先前撤銷的 Session 不會恢復。";
       } else if (kind === "resend") {
@@ -403,8 +407,8 @@ export default function TeacherManagementPage() {
             </tr></thead>
             <tbody>
               {teachers?.items.map((teacher) => <tr className="border-b border-[var(--line)] last:border-0" key={teacher.accountId}>
-                <td className="px-3 py-3">{teacher.name}</td><td className="px-3 py-3">{teacher.accountName}</td><td className="px-3 py-3">{teacher.email}</td><td className="px-3 py-3">{statusLabel(teacher.status)}</td><td className="px-3 py-3"><input aria-label={`選取 ${teacher.name}`} checked={selectedBatchIds.includes(teacher.accountId)} disabled={batchPending || (selectedBatchIds.length >= 100 && !selectedBatchIds.includes(teacher.accountId))} onChange={(event) => setSelectedBatchIds((current) => event.target.checked ? [...current, teacher.accountId] : current.filter((id) => id !== teacher.accountId))} type="checkbox" /></td><td className="px-3 py-3"><time dateTime={teacher.updatedAt}>{new Date(teacher.updatedAt).toLocaleDateString("zh-TW")}</time></td>
-                <td className="px-3 py-3"><button className="ui-link underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => void loadDetail(teacher.accountId)} type="button">檢視／管理</button></td>
+                <td className="px-3 py-3">{teacher.name}</td><td className="px-3 py-3">{teacher.accountName}</td><td className="px-3 py-3">{teacher.email}</td><td className="whitespace-nowrap px-3 py-3">{statusLabel(teacher.status)}</td><td className="px-3 py-3"><input aria-label={`選取 ${teacher.name}`} checked={selectedBatchIds.includes(teacher.accountId)} disabled={batchPending || (selectedBatchIds.length >= 100 && !selectedBatchIds.includes(teacher.accountId))} onChange={(event) => setSelectedBatchIds((current) => event.target.checked ? [...current, teacher.accountId] : current.filter((id) => id !== teacher.accountId))} type="checkbox" /></td><td className="px-3 py-3"><time dateTime={teacher.updatedAt}>{new Date(teacher.updatedAt).toLocaleDateString("zh-TW")}</time></td>
+                <td className="px-3 py-3"><div className="flex flex-col items-start gap-1"><button className="ui-link whitespace-nowrap underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => void loadDetail(teacher.accountId)} type="button">檢視</button><button className="ui-link whitespace-nowrap underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => void loadDetail(teacher.accountId)} type="button">管理</button></div></td>
               </tr>)}
               {!listLoading && teachers?.items.length === 0 ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={7}>沒有符合條件的老師。</td></tr> : null}
               {listLoading && !teachers ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={7}>正在載入老師清單…</td></tr> : null}
@@ -462,6 +466,7 @@ export default function TeacherManagementPage() {
               <button className={buttonClass} disabled={rolePending} type="submit">{rolePending ? "更新中…" : "保存角色集合"}</button>
             </form>}
             <div className="flex flex-wrap gap-2 border-t border-[var(--line)] pt-4">
+              {selected.status === "INVITED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("activate")} type="button">{operationPending === "activate" ? "啟用中…" : "直接啟用"}</button> : null}
               {selected.status === "DISABLED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("reactivate")} type="button">{operationPending === "reactivate" ? "啟用中…" : "重新啟用"}</button> : null}
               {selected.status === "INVITED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("resend")} type="button">{operationPending === "resend" ? "排程中…" : "重發邀請"}</button> : null}
               {selected.status !== "DISABLED" ? <button className={buttonClass} disabled={Boolean(operationPending)} onClick={() => void performOperation("reset")} type="button">{operationPending === "reset" ? "送出中…" : "發起密碼重設"}</button> : null}

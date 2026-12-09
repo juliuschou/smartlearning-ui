@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherManagementPage from "@/app/admin/teachers/page";
 import { ApiRequestError } from "@/lib/api/client";
 import {
+  activateInvitedTeacher,
   createTeacher,
   executeTeacherBatch,
   getTeacher,
@@ -24,6 +25,7 @@ const { replace, router } = vi.hoisted(() => {
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/lib/api/auth", () => ({ getLoginSession: vi.fn() }));
 vi.mock("@/lib/api/accounts", () => ({
+  activateInvitedTeacher: vi.fn(),
   createTeacher: vi.fn(),
   executeTeacherBatch: vi.fn(),
   getTeacher: vi.fn(),
@@ -65,6 +67,7 @@ beforeEach(() => {
   vi.mocked(getTeacher).mockReset().mockResolvedValue(teacherDetail);
   vi.mocked(listTeacherActivities).mockReset().mockResolvedValue(emptyList);
   vi.mocked(listTeachers).mockReset().mockResolvedValue(emptyList);
+  vi.mocked(activateInvitedTeacher).mockReset();
   vi.mocked(reactivateTeacher).mockReset();
   vi.mocked(replaceTeacherRoles).mockReset();
   vi.mocked(requestTeacherPasswordReset).mockReset();
@@ -180,6 +183,10 @@ describe("TeacherManagementPage", () => {
     });
     render(<TeacherManagementPage />);
     await screen.findByText(created.accountName);
+    expect(screen.getByRole("cell", { name: "使用中" }).className).toContain("whitespace-nowrap");
+    expect(screen.getByRole("button", { name: "檢視" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "管理" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "檢視／管理" })).toBeNull();
     expect(listTeachers).toHaveBeenCalledWith({ page: 1, limit: 20, sortBy: "createdAt", sortDirection: "desc" });
 
     await user.type(screen.getByLabelText("搜尋姓名、帳號或 Email"), "王小明");
@@ -187,7 +194,7 @@ describe("TeacherManagementPage", () => {
     await waitFor(() => expect(listTeachers).toHaveBeenCalledWith(
       expect.objectContaining({ search: "王小明" }),
     ));
-    await user.click(screen.getByRole("button", { name: "檢視／管理" }));
+    await user.click(screen.getByRole("button", { name: "檢視" }));
     expect(await screen.findByText(/Email 已驗證/)).toBeTruthy();
     expect(getTeacher).toHaveBeenCalledWith(created.accountId);
   });
@@ -235,7 +242,7 @@ describe("TeacherManagementPage", () => {
     });
     render(<TeacherManagementPage />);
     await screen.findByText(created.accountName);
-    await user.click(screen.getByRole("button", { name: "檢視／管理" }));
+    await user.click(screen.getByRole("button", { name: "檢視" }));
 
     expect(await screen.findByText("第一次測驗")).toBeTruthy();
     expect(screen.getByText(/整體正確率：75%・完成率：50%/)).toBeTruthy();
@@ -300,7 +307,7 @@ describe("TeacherManagementPage", () => {
     vi.mocked(updateTeacher).mockResolvedValue({ ...teacherDetail, name: "新姓名", updatedAt: "2026-11-29T00:00:00.000Z" });
     render(<TeacherManagementPage />);
     await screen.findByText(created.accountName);
-    await user.click(screen.getByRole("button", { name: "檢視／管理" }));
+    await user.click(screen.getByRole("button", { name: "檢視" }));
     await screen.findByText(/Email 已驗證/);
 
     const names = screen.getAllByLabelText("姓名");
@@ -330,12 +337,33 @@ describe("TeacherManagementPage", () => {
     vi.mocked(reactivateTeacher).mockResolvedValue({ accountId: created.accountId, status: "ACTIVE" });
     render(<TeacherManagementPage />);
     await screen.findByText(created.accountName);
-    await user.click(screen.getByRole("button", { name: "檢視／管理" }));
+    await user.click(screen.getByRole("button", { name: "檢視" }));
     await screen.findByRole("button", { name: "重新啟用" });
     expect(screen.queryByRole("button", { name: "發起密碼重設" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "重新啟用" }));
     expect(await screen.findByText(/帳號已重新啟用；先前撤銷的 Session 不會恢復/)).toBeTruthy();
     expect(reactivateTeacher).toHaveBeenCalledWith(created.accountId);
+  });
+
+  it("directly activates invited teachers without marking Email verified", async () => {
+    const user = userEvent.setup();
+    vi.mocked(listTeachers).mockResolvedValue({
+      items: [{ ...teacherDetail, status: "INVITED" }],
+      page: 1, limit: 20, totalItems: 1, totalPages: 1, hasNextPage: false,
+    });
+    vi.mocked(getTeacher).mockResolvedValue({ ...teacherDetail, status: "INVITED", emailVerified: false });
+    vi.mocked(activateInvitedTeacher).mockResolvedValue({ accountId: created.accountId, status: "ACTIVE" });
+    render(<TeacherManagementPage />);
+    await screen.findByText(created.accountName);
+    await user.click(screen.getByRole("button", { name: "檢視" }));
+    const activate = await screen.findByRole("button", { name: "直接啟用" });
+    expect(screen.getByRole("button", { name: "重發邀請" })).toBeTruthy();
+    vi.mocked(getTeacher).mockResolvedValueOnce({ ...teacherDetail, status: "ACTIVE", emailVerified: false });
+    await user.click(activate);
+    expect(await screen.findByText(/已設為使用中；Email 仍未驗證/)).toBeTruthy();
+    expect(screen.getByText(/狀態：使用中/)).toBeTruthy();
+    expect(screen.getByText(/Email 未驗證/)).toBeTruthy();
+    expect(activateInvitedTeacher).toHaveBeenCalledWith(created.accountId);
   });
 
   it("resends invitations only for invited teachers and reports queued status", async () => {
@@ -352,7 +380,7 @@ describe("TeacherManagementPage", () => {
     vi.mocked(resendTeacherInvitation).mockResolvedValue({ status: "QUEUED", inviteExpiresAt: "2026-12-05T12:00:00.000Z" });
     render(<TeacherManagementPage />);
     await screen.findByText(created.accountName);
-    await user.click(screen.getByRole("button", { name: "檢視／管理" }));
+    await user.click(screen.getByRole("button", { name: "檢視" }));
     await user.click(await screen.findByRole("button", { name: "重發邀請" }));
     expect(await screen.findByText(/新邀請郵件已排程/)).toBeTruthy();
     expect(screen.getByText(/排程不代表郵件已送達/)).toBeTruthy();
@@ -372,7 +400,7 @@ describe("TeacherManagementPage", () => {
     vi.mocked(requestTeacherPasswordReset).mockResolvedValue({ message: "If eligible, instructions will be sent." });
     render(<TeacherManagementPage />);
     await screen.findByText(created.accountName);
-    await user.click(screen.getByRole("button", { name: "檢視／管理" }));
+    await user.click(screen.getByRole("button", { name: "檢視" }));
     await user.click(await screen.findByRole("button", { name: "發起密碼重設" }));
     expect(await screen.findByText(/密碼重設請求已受理/)).toBeTruthy();
     expect(screen.getByRole("status").textContent).toMatch(/符合條件時/);

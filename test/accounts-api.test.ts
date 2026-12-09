@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { API_BASE } from "@/lib/api/client";
 import {
   createTeacher,
+  activateInvitedTeacher,
   disableTeacher,
   executeTeacherBatch,
   getTeacher,
@@ -246,6 +247,7 @@ describe("Accounts API service", () => {
   });
 
   it.each([
+    ["activate invited teacher", activateInvitedTeacher, "/activate", "POST", { accountId: "account-1", status: "ACTIVE" }, 200],
     ["reactivate", reactivateTeacher, "/reactivate", "POST", { accountId: "account-1", status: "ACTIVE" }, 200],
     ["resend invitation", resendTeacherInvitation, "/invitation/resend", "POST", { status: "QUEUED", inviteExpiresAt: "2026-12-05T12:00:00.000Z" }, 202],
     ["request password reset", requestTeacherPasswordReset, "/password-reset", "POST", { message: "If eligible, instructions will be sent." }, 202],

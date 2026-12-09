@@ -81,6 +81,11 @@ export type CreateTeacherResponse = {
   inviteExpiresAt: string;
 };
 
+export type ActivateInvitedTeacherResponse = {
+  accountId: string;
+  status: 'ACTIVE';
+};
+
 export type ReactivateTeacherResponse = {
   accountId: string;
   status: "ACTIVE";
@@ -229,6 +234,14 @@ export async function replaceTeacherRoles(
   return apiRequest<UpdateTeacherRolesResponse>(
     `/teachers/${encodeURIComponent(accountId)}/roles`,
     { method: "PATCH", body, csrfToken, responseFormat: "plain" },
+  );
+}
+
+export async function activateInvitedTeacher(accountId: string): Promise<ActivateInvitedTeacherResponse> {
+  const { csrfToken } = await getCsrfToken();
+  return apiRequest<ActivateInvitedTeacherResponse>(
+    `/teachers/${encodeURIComponent(accountId)}/activate`,
+    { method: "POST", csrfToken, responseFormat: "plain" },
   );
 }
 

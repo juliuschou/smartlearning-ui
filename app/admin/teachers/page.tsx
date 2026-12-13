@@ -91,6 +91,12 @@ export default function TeacherManagementPage() {
   const [activitiesLoading, setActivitiesLoading] = useState(false);
   const [activitiesError, setActivitiesError] = useState("");
   const detailRequestId = useRef(0);
+  const detailSectionRef = useRef<HTMLElement | null>(null);
+
+  function openDetail(accountId: string) {
+    detailSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    void loadDetail(accountId);
+  }
   const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
   const [batchOperation, setBatchOperation] = useState<TeacherBatchOperation>("DISABLE");
   const [batchRoleCodes, setBatchRoleCodes] = useState<RoleCode[]>(["TEACHER"]);
@@ -374,14 +380,10 @@ export default function TeacherManagementPage() {
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-6xl px-6 py-10 sm:py-14">
-      <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <Link href="/admin" className="ui-link text-sm underline underline-offset-4">← 返回管理端</Link>
-          <p className="mt-5 text-sm font-medium text-[var(--pine)]">管理端・M03</p>
-          <h1 className="ui-heading mt-1 text-3xl font-semibold">老師維護與管理</h1>
-          <p className="mt-2 max-w-3xl text-sm text-[var(--grey)]">清單與異動皆使用後端 API；本頁顯示的控制項不取代後端權限驗證。</p>
-        </div>
-        <Link href="/" className="ui-link text-sm underline underline-offset-4">回到入口</Link>
+      <header className="mb-8">
+        <p className="text-sm font-medium text-[var(--pine)]">管理端・M03</p>
+        <h1 className="ui-heading mt-1 text-3xl font-semibold">老師維護與管理</h1>
+        <p className="mt-2 max-w-3xl text-sm text-[var(--grey)]">清單與異動皆使用後端 API；本頁顯示的控制項不取代後端權限驗證。</p>
       </header>
 
       <section aria-labelledby="list-heading" className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6">
@@ -408,7 +410,7 @@ export default function TeacherManagementPage() {
             <tbody>
               {teachers?.items.map((teacher) => <tr className="border-b border-[var(--line)] last:border-0" key={teacher.accountId}>
                 <td className="px-3 py-3">{teacher.name}</td><td className="px-3 py-3">{teacher.accountName}</td><td className="px-3 py-3">{teacher.email}</td><td className="whitespace-nowrap px-3 py-3">{statusLabel(teacher.status)}</td><td className="px-3 py-3"><input aria-label={`選取 ${teacher.name}`} checked={selectedBatchIds.includes(teacher.accountId)} disabled={batchPending || (selectedBatchIds.length >= 100 && !selectedBatchIds.includes(teacher.accountId))} onChange={(event) => setSelectedBatchIds((current) => event.target.checked ? [...current, teacher.accountId] : current.filter((id) => id !== teacher.accountId))} type="checkbox" /></td><td className="px-3 py-3"><time dateTime={teacher.updatedAt}>{new Date(teacher.updatedAt).toLocaleDateString("zh-TW")}</time></td>
-                <td className="px-3 py-3"><div className="flex flex-col items-start gap-1"><button className="ui-link whitespace-nowrap underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => void loadDetail(teacher.accountId)} type="button">檢視</button><button className="ui-link whitespace-nowrap underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => void loadDetail(teacher.accountId)} type="button">管理</button></div></td>
+                <td className="px-3 py-3"><div className="flex flex-col items-start gap-1"><button className="ui-link whitespace-nowrap underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => openDetail(teacher.accountId)} type="button">檢視</button><button className="ui-link whitespace-nowrap underline underline-offset-4 disabled:opacity-50" disabled={Boolean(operationPending || editPending || rolePending)} onClick={() => openDetail(teacher.accountId)} type="button">管理</button></div></td>
               </tr>)}
               {!listLoading && teachers?.items.length === 0 ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={7}>沒有符合條件的老師。</td></tr> : null}
               {listLoading && !teachers ? <tr><td className="px-3 py-8 text-center text-[var(--grey)]" colSpan={7}>正在載入老師清單…</td></tr> : null}
@@ -444,7 +446,7 @@ export default function TeacherManagementPage() {
           </form>
         </section>
 
-        <section aria-labelledby="detail-heading" className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6">
+        <section aria-labelledby="detail-heading" className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6 scroll-mt-6" ref={detailSectionRef}>
           <h2 id="detail-heading" className="ui-heading text-xl font-semibold">老師明細與操作</h2>
           {detailLoading ? <p className="mt-4" aria-live="polite">正在載入老師明細…</p> : null}
           {detailError ? <p className="mt-4 text-sm text-[var(--cinnabar)]" role="alert">{detailError}</p> : null}

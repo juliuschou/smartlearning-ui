@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiRequestError } from "@/lib/api/client";
@@ -192,14 +191,10 @@ export default function RoleManagementPage() {
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-5xl px-6 py-10 sm:py-14">
-      <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <Link href="/admin" className="ui-link text-sm underline underline-offset-4">← 返回管理端</Link>
-          <p className="mt-5 text-sm font-medium text-[var(--pine)]">管理端</p>
-          <h1 className="ui-heading mt-1 text-3xl font-semibold">角色管理</h1>
-          <p className="mt-2 max-w-2xl text-sm text-[var(--grey)]">V1 僅包含兩個固定系統角色。清單與明細需 M04 定義的檢視權限；狀態維護亦由後端依權限檢查。前端控制僅改善操作體驗，不是安全邊界。</p>
-        </div>
-        <Link href="/" className="ui-link text-sm underline underline-offset-4">回到入口</Link>
+      <header className="mb-8">
+        <p className="text-sm font-medium text-[var(--pine)]">管理端</p>
+        <h1 className="ui-heading mt-1 text-3xl font-semibold">角色管理</h1>
+        <p className="mt-2 max-w-2xl text-sm text-[var(--grey)]">V1 僅包含兩個固定系統角色。清單與明細需 M04 定義的檢視權限；狀態維護亦由後端依權限檢查。前端控制僅改善操作體驗，不是安全邊界。</p>
       </header>
 
       <section aria-labelledby="roles-heading" className="mb-8">

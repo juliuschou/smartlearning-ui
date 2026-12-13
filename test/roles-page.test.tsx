@@ -37,7 +37,7 @@ const updateStatus = vi.mocked(updateRoleStatus);
 beforeEach(() => {
   vi.resetAllMocks();
   window.confirm = vi.fn(() => true);
-  auth.mockResolvedValue({ authenticated: true });
+  auth.mockResolvedValue({ authenticated: true, roleCodes: ["SYSTEM_ADMIN"], permissionCodes: ["M02_READ", "M03_READ", "M04_READ"] });
   list.mockResolvedValue(roles);
   detail.mockResolvedValue(teacherDetail);
 });
@@ -117,7 +117,7 @@ describe("M02 role management screen", () => {
     unmount();
 
     vi.clearAllMocks();
-    auth.mockResolvedValue({ authenticated: true });
+    auth.mockResolvedValue({ authenticated: true, roleCodes: ["SYSTEM_ADMIN"], permissionCodes: ["M02_READ", "M03_READ", "M04_READ"] });
     list.mockRejectedValue(apiError("ROLE_PERMISSION_REQUIRED", 403));
     render(<RoleManagementPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent("沒有執行此操作的權限");

@@ -20,6 +20,7 @@ import LoginPage from "@/app/login/page";
 import ForgotPasswordPage from "@/app/forgot-password/page";
 import ResetPasswordPage from "@/app/reset-password/page";
 import AdminPage from "@/app/admin/page";
+import AdminShell from "@/app/admin/admin-shell";
 
 const { replace, router } = vi.hoisted(() => {
   const replace = vi.fn();
@@ -28,6 +29,7 @@ const { replace, router } = vi.hoisted(() => {
 
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
+  usePathname: () => "/admin",
 }));
 
 vi.mock("@/lib/api/auth", () => ({
@@ -246,7 +248,7 @@ describe("M01 protected account screen", () => {
 
   it("loads only the authenticated profile and posts allowed self fields", async () => {
     const user = userEvent.setup();
-    authMocks.getLoginSession.mockResolvedValue({ authenticated: true });
+    authMocks.getLoginSession.mockResolvedValue({ authenticated: true, roleCodes: ["SYSTEM_ADMIN"], permissionCodes: ["M02_READ", "M03_READ", "M04_READ"] });
     authMocks.getOwnProfile.mockResolvedValue({
       email: "teacher@example.test",
       name: "王小明",
@@ -274,14 +276,14 @@ describe("M01 protected account screen", () => {
 
   it("revokes the current session through the backend before navigating away", async () => {
     const user = userEvent.setup();
-    authMocks.getLoginSession.mockResolvedValue({ authenticated: true });
+    authMocks.getLoginSession.mockResolvedValue({ authenticated: true, roleCodes: ["SYSTEM_ADMIN"], permissionCodes: ["M02_READ", "M03_READ", "M04_READ"] });
     authMocks.getOwnProfile.mockResolvedValue({
       email: "teacher@example.test",
       name: "王小明",
       phone: null,
     });
     authMocks.logout.mockResolvedValue(undefined);
-    render(<AdminPage />);
+    render(<AdminShell><AdminPage /></AdminShell>);
 
     await user.click(await screen.findByRole("button", { name: "登出" }));
 
@@ -291,7 +293,7 @@ describe("M01 protected account screen", () => {
 
   it("clears password fields and explains session revocation after change", async () => {
     const user = userEvent.setup();
-    authMocks.getLoginSession.mockResolvedValue({ authenticated: true });
+    authMocks.getLoginSession.mockResolvedValue({ authenticated: true, roleCodes: ["SYSTEM_ADMIN"], permissionCodes: ["M02_READ", "M03_READ", "M04_READ"] });
     authMocks.getOwnProfile.mockResolvedValue({
       email: "teacher@example.test",
       name: "王小明",

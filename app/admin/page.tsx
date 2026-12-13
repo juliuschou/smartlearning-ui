@@ -8,7 +8,6 @@ import {
   changeOwnPassword,
   getLoginSession,
   getOwnProfile,
-  logout as logoutRequest,
   updateOwnProfile,
   type OwnProfile,
 } from "@/lib/api/auth";
@@ -25,8 +24,6 @@ export default function AdminPage() {
   const [passwordMessage, setPasswordMessage] = useState("");
   const [profilePending, setProfilePending] = useState(false);
   const [passwordPending, setPasswordPending] = useState(false);
-  const [logoutPending, setLogoutPending] = useState(false);
-  const [logoutError, setLogoutError] = useState("");
   const [passwordChanged, setPasswordChanged] = useState(false);
 
   const loadProfile = useCallback(async () => {
@@ -116,24 +113,6 @@ export default function AdminPage() {
     }
   }
 
-  async function logout() {
-    if (logoutPending) return;
-    setLogoutPending(true);
-    setLogoutError("");
-    try {
-      await logoutRequest();
-      router.replace("/login");
-    } catch (error) {
-      if (error instanceof ApiRequestError && error.status === 401) {
-        router.replace("/login");
-      } else {
-        setLogoutError("登出服務暫時無法確認，請重新登入；若仍遇到問題，請聯絡系統管理者。");
-      }
-    } finally {
-      setLogoutPending(false);
-    }
-  }
-
   if (loading) {
     return (
       <main className="mx-auto flex min-h-screen max-w-5xl items-center px-6 py-12">
@@ -186,36 +165,13 @@ export default function AdminPage() {
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-5xl px-6 py-10 sm:py-14">
-      <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <Link href="/" className="ui-link text-sm underline underline-offset-4">
-            ← 返回入口
-          </Link>
-          <p className="mt-5 text-sm font-medium text-[var(--pine)]">管理端</p>
-          <h1 className="ui-heading mt-1 text-3xl font-semibold">本人帳號</h1>
-          <p className="mt-2 text-sm text-[var(--grey)]">
-            每項受保護操作仍由後端驗證登入狀態與本人權限。
-          </p>
-          <div className="mt-3 flex flex-wrap gap-4">
-            <Link href="/admin/roles" className="ui-link text-sm underline underline-offset-4">
-              前往角色管理
-            </Link>
-            <Link href="/admin/teachers" className="ui-link text-sm underline underline-offset-4">
-              老師維護與管理
-            </Link>
-          </div>
-        </div>
-        <button
-          className="rounded-md border border-[var(--line)] bg-white px-4 py-2 text-sm font-medium hover:border-[var(--ink)] disabled:opacity-60"
-          disabled={logoutPending}
-          onClick={() => void logout()}
-          type="button"
-        >
-          {logoutPending ? "登出中…" : "登出"}
-        </button>
+      <header className="mb-8">
+        <p className="text-sm font-medium text-[var(--pine)]">管理端</p>
+        <h1 className="ui-heading mt-1 text-3xl font-semibold">本人帳號</h1>
+        <p className="mt-2 text-sm text-[var(--grey)]">
+          每項受保護操作仍由後端驗證登入狀態與本人權限。
+        </p>
       </header>
-
-      {logoutError ? <p className="mb-5 text-sm text-[var(--cinnabar)]" role="alert">{logoutError}</p> : null}
 
       <div className="grid gap-6 md:grid-cols-2">
         <section className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-6">

@@ -16,6 +16,10 @@ export type CsrfResponse = {
 
 export type LoginSessionResponse = {
   authenticated: true;
+  /** Session 權限快照中的角色代碼。 */
+  roleCodes: string[];
+  /** Session 權限快照中的權限代碼。 */
+  permissionCodes: string[];
 };
 
 export type OwnProfile = {
@@ -45,6 +49,10 @@ export type RequestPasswordResetResponse = {
 export type ResetPasswordRequest = {
   token: string;
   newPassword: string;
+};
+
+export type VerifyEmailRequest = {
+  token: string;
 };
 
 /** Auth controller operations return raw JSON (or 204), not the API envelope. */
@@ -115,6 +123,14 @@ export function resetPassword(body: ResetPasswordRequest): Promise<void> {
 
 export function activateTeacherInvitation(body: ResetPasswordRequest): Promise<void> {
   return apiRequestWithCsrf<void>("/auth/invitation/activate", {
+    method: "POST",
+    body,
+    responseFormat: "plain",
+  });
+}
+
+export function verifyEmail(body: VerifyEmailRequest): Promise<void> {
+  return apiRequestWithCsrf<void>("/auth/email/verify", {
     method: "POST",
     body,
     responseFormat: "plain",

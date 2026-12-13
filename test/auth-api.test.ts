@@ -10,6 +10,7 @@ import {
   requestPasswordReset,
   resetPassword,
   updateOwnProfile,
+  verifyEmail,
 } from "@/lib/api/auth";
 
 afterEach(() => {
@@ -122,6 +123,23 @@ describe("Auth API service", () => {
       });
     }
   });
+});
+
+it("verifies an updated email with CSRF and handles the 204 response", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(response({ csrfToken: "test-csrf" }))
+    .mockResolvedValueOnce(response(undefined, 204));
+  vi.stubGlobal("fetch", fetchMock);
+  const body = { token: "a".repeat(43) };
+
+  await expect(verifyEmail(body)).resolves.toBeUndefined();
+  expect(fetchMock).toHaveBeenNthCalledWith(1, `${API_BASE}/auth/csrf`, expect.anything());
+  expect(fetchMock).toHaveBeenNthCalledWith(2, `${API_BASE}/auth/email/verify`, expect.objectContaining({
+    method: "POST",
+    body: JSON.stringify(body),
+    credentials: "include",
+    headers: expect.objectContaining({ "X-CSRF-Token": "test-csrf" }),
+  }));
 });
 
 it("activates an invitation with CSRF and handles an empty response", async () => {

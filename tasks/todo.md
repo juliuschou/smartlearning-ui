@@ -150,3 +150,87 @@
 範圍：前端頁面與 API 呼叫；不變更環境、資料庫或實際寄信。
 
 結果：`app/invite/page.tsx` 與 `lib/api/auth.ts` 已接通 mock 驗收。未執行真實啟用或 SMTP 寄信。
+
+## 2026-12-11 Sync remaining API services with live OpenAPI
+
+### Acceptance criteria
+- [x] Align missing service wrappers/types with `http://localhost:3000/openapi.json`.
+- [x] Cover email verification and permissions catalog/role mapping endpoints with focused tests.
+- [x] Update API collaboration docs to reflect service availability without claiming UI integration.
+
+### Checklist
+- [x] Confirm live schema and compare existing API service coverage.
+- [x] Add `verifyEmail` and Permissions service operations.
+- [x] Add service tests and update collaboration documentation.
+- [x] Run focused tests, typecheck, lint, and diff check.
+
+### Working notes
+- Backend owns the OpenAPI spec; frontend service wrappers/types are handwritten.
+- Shared transport already supports plain 204 responses and CSRF; do not change it.
+
+### Results
+- Added `verifyEmail` with CSRF-protected `POST /auth/email/verify` and `204` handling; added `lib/api/permissions.ts` wrappers/types for permission catalog lookup and complete role-permission mapping replacement.
+- Added targeted auth and permissions service tests; updated `docs/api-collaboration.md`. No OpenAPI snapshot or generator added, and no UI integration is implied.
+- `npx vitest run test/auth-api.test.ts test/permissions-api.test.ts`: PASS (2 files, 6 tests). `npm run typecheck`: PASS. `npm run lint:check`: PASS. Only the existing non-blocking Vitest Vite-config CommonJS/ESM warning appeared.
+- Contract review found no concrete mismatch against the current local OpenAPI; `git diff --check`: PASS. Full repository test suite was not run.
+
+# Task: 2026-12-11 M04 role-permission management UI
+
+## Acceptance criteria
+- [x] Implement M04 UI using the existing permissions API service, without seed/mock data or invented role/permission APIs.
+- [x] Support only fixed SYSTEM_ADMIN / TEACHER roles; browse module catalog, edit assignable permissions, and submit one complete permission set atomically through the existing API contract.
+- [x] Keep P1 disabled / non-assignable permissions visible but unselectable; preserve M02 role ownership and M03 account-role assignment boundaries.
+- [x] Trace M04 acceptance scenarios to frontend-verifiable behavior and backend/cross-module guarantees in `docs/M04-acceptance-checklist.md`.
+- [x] Verify targeted tests, full tests, typecheck, lint, production build, and `git diff --check`.
+
+## Working notes
+- Existing uncommitted auth, permissions service/test, API collaboration doc, and task history predate this UI work; preserve them.
+- M04 backend authorization, last-administrator atomicity, session snapshots, fail-closed API behavior, resource ownership, and seed/migration idempotency cannot be proven by frontend tests.
+- Next.js 16.3.1 App Router conventions were checked in the installed `node_modules/next/dist/docs/01-app/01-getting-started/03-layouts-and-pages.md`.
+
+## Results
+- Added `/admin/permissions` with live catalog and role-mapping API integration, fixed V1 role choices, module filtering, assignment/effective states, disabled/non-assignable permissions, full-set confirmation and save, and safe load/save error handling. Added the management landing-page entry.
+- Added `docs/M04-acceptance-checklist.md` mapping requirements and prototype behaviors to frontend-verifiable items versus backend/cross-module guarantees; updated API collaboration documentation without claiming the UI proves backend security guarantees.
+- `npx vitest run test/permissions-page.test.tsx test/permissions-api.test.ts`: PASS (2 files, 13 tests). Broader M04+auth target `npx vitest run test/auth-api.test.ts test/permissions-api.test.ts test/permissions-page.test.tsx`: PASS (3 files, 16 tests).
+- `npm test -- --run`: PASS (12 files, 106 tests). `npm run typecheck`, `npm run lint:check`, `npm run build` (12/12 static pages), and `git diff --check`: PASS.
+- Vitest emitted the existing non-blocking warning about ESM syntax in `vitest.config.ts` loaded as CommonJS. No backend/database or browser integration verification was performed; M04's server-side authorization, atomicity, concurrent last-admin protection, Session snapshots, and resource boundaries remain backend acceptance items.
+
+# Task: 2026-12-11 Align admin UI layout with prototype
+
+## Acceptance criteria
+- [x] Admin routes share a persistent prototype-inspired dark navy navigation shell with clear active route state.
+- [x] Keep existing URLs, content, API interactions, logout/auth handling, and backend authorization unchanged.
+- [x] Interactive navigation links point only to available routes; the prototype P1 placeholder is non-interactive. Do not assume frontend session permission claims.
+- [x] Desktop and narrow-screen layouts are keyboard accessible and do not cause horizontal overflow.
+- [x] Verify focused tests, full tests, typecheck, lint, build, and diff check; manually inspect if app launch is available.
+
+## Working notes
+- Prototype shell reference: `docs/智學互動平台/80_系統雛形/assets/app.js` `renderShell` and `assets/style.css` `.app` / `nav.side`; desktop sidebar is 232px, and navigation becomes sticky/horizontal at 900px.
+- Existing frontend design tokens in `packages/ui-styles/base.css` already match prototype colors and focus ring.
+- The browser session contract does not expose reliable M04 permission codes; do not implement guessed permission-based nav filtering.
+
+## Results
+- Added a shared `/admin` route shell with the prototype’s 232px dark navy desktop sidebar, gold active-page marker, brand, account/footer logout, and disabled P1 system-settings entry. Added a compact sticky, wrapping navigation at the prototype’s 900px breakpoint; current route is exposed with `aria-current="page"` and a skip-to-content link.
+- Wrapped `/admin`, `/admin/roles`, `/admin/permissions`, and `/admin/teachers`; removed redundant per-page route links and moved logout into the shared shell while preserving the existing logout API, 401 handling, retryable failure message, page content, and URLs. No permission-based nav filtering was added because the frontend session does not provide permission claims.
+- Added `test/admin-shell.test.tsx` for route-aware navigation, nested active state, content preservation, accessible nav/skip link, logout redirect, and safe logout error. Updated the auth page logout test to render the admin page inside the real shared shell.
+- Visual review via the existing local dev server: desktop (1440×960) and mobile (390×844) screenshots show the prototype-inspired shell and responsive wrapping; no horizontal overflow observed. The port-3011 launch attempt detected the repository’s existing Next.js dev-server lock, so the existing server was used and left running.
+- Focused tests: PASS (4 files, 37 tests). `npm test -- --run`: PASS (13 files, 110 tests). `npm run typecheck`, `npm run lint:check`, `npm run build` (12/12 static pages), and `git diff --check`: PASS.
+- Existing non-blocking Vitest warning remains: `vitest.config.ts` uses ESM syntax while loaded as CommonJS.
+
+# Task: 2026-12-12 依權限顯示管理端側邊選單
+
+## Acceptance criteria
+- [ ] `GET /auth/login-session` 回覆加入 `roleCodes` / `permissionCodes`（來自 session permission snapshot）。
+- [ ] AdminShell 依 READ 權限過濾側邊選單：M03_READ→老師維護、M04_READ→角色與功能對應、M02_READ→角色管理；個人資料與帳號安全永遠顯示。
+- [ ] 測試驗證：後端 integration、前端 admin-shell 與 auth-api 測試通過。
+
+## Checklist
+- [x] 後端：controller/dto/Swagger 更新 + openapi 三項檢查 + integration 測試。
+- [x] 前端：型別擴充 + shell 過濾 + 測試更新。
+
+## Results
+- 後端 `GET /auth/login-session` 回覆改為 `authenticated` + Session 權限快照 `roleCodes`/`permissionCodes`（`validateSession` 原本就取回 `TouchedSession.permissionSnapshot`，controller 直接收 `@Req()` 回傳；補上初版遺漏的 `@Req()` 才通過 integration）。DTO：`LoginSessionResponseDto`（`src/auth/account.dto.ts`）；controller：`src/auth/auth.controller.ts`。
+- 測試：`test/auth.integration-spec.ts`（TEACHER fixture，斷言 9 個權限碼精確集合）、`src/auth/auth.controller.spec.ts` 更新。backend unit 32 檔 229 測試全過；integration 3/3 過（disposable run 20261212121655-48704578，事後 assert-integration 確認 fixture 清除、0 rows；已 db:test:down）。openapi export/names/client 三項檢查通過。
+- 前端：`lib/api/auth.ts` 型別擴充；`app/admin/admin-shell.tsx` 依 READ 權限（M03/M04/M02_READ）過濾 nav，快照載入中先只顯示不需權限項目，載入失敗（含 401）維持最小顯示；「個人資料與帳號安全」永遠顯示；P1 佔位不變。
+- 測試更新：`test/admin-shell.test.tsx`（新增 2 個權限過濾案例）、`test/auth-pages.test.tsx`、`test/roles-page.test.tsx`、`test/permissions-page.test.tsx` mock session 補欄位。前端全套 13 檔 112 測試過；tsc --noEmit、lint:check 過。
+- 文件：`docs/api-collaboration.md` 補 login-session 擴充與 shell 過濾行為。

@@ -8,6 +8,7 @@ import { getLoginSession, logout } from "@/lib/api/auth";
 
 // 選單顯示以 READ 權限為準（頁面本身仍以後端 API 驗證為權威）。
 const navigationItems = [
+  { href: "/admin/question-sets", label: "題庫管理", requiredPermission: "M05_READ" },
   { href: "/admin/teachers", label: "老師維護與管理", requiredPermission: "M03_READ" },
   { href: "/admin/permissions", label: "角色與功能對應管理", requiredPermission: "M04_READ" },
   { href: "/admin/roles", label: "角色管理", requiredPermission: "M02_READ" },

@@ -21,7 +21,7 @@ const loginSessionRequest = vi.mocked(getLoginSession);
 const allReadPermissions = {
   authenticated: true as const,
   roleCodes: ["TEACHER"],
-  permissionCodes: ["M02_READ", "M03_READ", "M04_READ"],
+  permissionCodes: ["M02_READ", "M03_READ", "M04_READ", "M05_READ"],
 };
 
 beforeEach(() => {
@@ -39,6 +39,7 @@ describe("shared admin shell", () => {
     expect(screen.getByRole("link", { name: "老師維護與管理" })).toHaveAttribute("href", "/admin/teachers");
     expect(screen.getByRole("link", { name: "角色管理" })).toHaveAttribute("href", "/admin/roles");
     expect(screen.getByRole("link", { name: "角色與功能對應管理" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "題庫管理" })).not.toHaveAttribute("aria-current");
     expect(screen.getByText("系統設定與營運監控").closest("span")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("heading", { name: "Current page content" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "跳至主要內容" })).toHaveAttribute("href", "#admin-main");
@@ -56,6 +57,17 @@ describe("shared admin shell", () => {
     expect(screen.queryByRole("link", { name: "老師維護與管理" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "角色與功能對應管理" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "角色管理" })).not.toBeInTheDocument();
+  });
+
+  it("shows the M05 question-set navigation to a teacher with M05_READ", async () => {
+    loginSessionRequest.mockResolvedValue({ authenticated: true, roleCodes: ["TEACHER"], permissionCodes: ["M05_READ", "M05_WRITE"] });
+    usePathname.mockReturnValue("/admin/question-sets");
+    render(<AdminShell><h1>Current page content</h1></AdminShell>);
+
+    const link = await screen.findByRole("link", { name: "題庫管理" });
+    expect(link).toHaveAttribute("href", "/admin/question-sets");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "老師維護與管理" })).not.toBeInTheDocument();
   });
 
   it("keeps only permission-free navigation when the session snapshot cannot be loaded", async () => {

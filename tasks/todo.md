@@ -234,3 +234,55 @@
 - 前端：`lib/api/auth.ts` 型別擴充；`app/admin/admin-shell.tsx` 依 READ 權限（M03/M04/M02_READ）過濾 nav，快照載入中先只顯示不需權限項目，載入失敗（含 401）維持最小顯示；「個人資料與帳號安全」永遠顯示；P1 佔位不變。
 - 測試更新：`test/admin-shell.test.tsx`（新增 2 個權限過濾案例）、`test/auth-pages.test.tsx`、`test/roles-page.test.tsx`、`test/permissions-page.test.tsx` mock session 補欄位。前端全套 13 檔 112 測試過；tsc --noEmit、lint:check 過。
 - 文件：`docs/api-collaboration.md` 補 login-session 擴充與 shell 過濾行為。
+
+# Task: 2026-12-13 M05 題庫管理前端（/admin/question-sets）
+
+## Acceptance criteria
+- [x] 依 M05 規格與雛形 teacher 視角示意圖接入 `/admin/question-sets`，使用既有 12 個題庫 API 封裝，不虛構 API 或 seed 資料。
+- [x] 清單：搜尋／主題／標籤篩選、更新時間／名稱排序、分頁（每頁 20、上限 100）、顯示已軟刪除（回收桶視圖＋復原）、軟刪除與複製（confirm ＋後端回傳副本名）。
+- [x] 編輯器：建立／維護題庫（名稱必填 trim；主題／描述選填；標籤以空白分隔完整集合 PUT）、題目 CRUD 與四種題型（單選恰一正解、多選 ≥1；投票至少 2 個選項但不設正解；開放式文字免選項），前端驗證鏡射後端 question-type-rules，驗證失敗不送 API、原內容不變。
+- [x] 權限 UX：M05_READ 過濾側邊選單；無 M05_WRITE 時隱藏建立／刪除／復原與題目編輯；401 轉登入、403／404／400／422／503 錯誤映射；頁尾註明按鈕顯示不是安全邊界。
+- [x] 追溯表 `docs/M05-acceptance-checklist.md`；`docs/api-collaboration.md` 更新題庫段落。
+
+## Results
+- 新增 `app/admin/question-sets/page.tsx`；`app/admin/admin-shell.tsx` 加入 M05_READ 選單項。
+- 新增 `test/question-sets-page.test.tsx`（14 項）、更新 `test/admin-shell.test.tsx`（+1 案例並補 M05_READ 至 allReadPermissions）。測試過程修出兩個真實 bug：清單查詢 read 時 search 使用 stale closure（改以 ref 讀即時值）、題目表單缺 `questionType` select（導致整題取代時題型固定回單選）。
+- 全套 `npm test -- --run`：15 檔 131 測試通過；`typecheck`、`lint:check`、`build`（13 靜態頁含 /admin/question-sets）：通過。`git diff --check`：通過。
+- 未以前端測試宣稱後端權限強制、擁有者檢查、快照不可變、併發最後提交者勝或 fail-closed 已驗收；詳見追溯表。
+
+# Task: 2026-12-14 初步修正投票題 400（後續需求確認已取代）
+
+## Acceptance criteria
+- [x] 投票題依 API 契約不提供選項，送出 `options: []`。
+- [x] 新增投票題回歸測試；單選／多選既有行為維持。
+- [x] 修正題型提示與 M05 驗收追溯說明。
+- [x] 執行目標測試、typecheck、lint 與 diff check。
+
+## Working notes
+- 截圖顯示 `POST /question-sets/:id/questions` 回 400；UI 原先將 VOTE 納入必填選項集合，而 `lib/api/question-sets.ts` 的 payload 註解明定投票題不提供選項。
+- 後端實作不在此 repo；以現有 API client 契約為準，不臆測後端錯誤訊息。
+
+## Results
+- 此次前端驗證通過但產品需求判讀錯誤：依既有 backend 規則隱藏投票選項，使用者截圖確認投票仍須提供可選選項。本次決策已改為前後端同步允許投票選項；見下方後續任務。
+
+# Task: 2026-12-14 投票題支援可選選項
+
+## Acceptance criteria
+- [x] VOTE 至少有 2 個不重複非空選項且不設正解；OPEN_TEXT 仍不接受選項。
+- [x] 前端投票表單可輸入選項，payload 將每項標記 `isCorrect: false`。
+- [x] Backend rules、DTO/OpenAPI、unit tests 與 HTTP integration assertion 同步新契約。
+- [x] UI 文案、API 註解與 M05/API 協作文件同步。
+- [x] 執行 backend/frontend focused tests、typecheck/lint、OpenAPI checks、diff checks；DB integration 僅使用全新隔離 disposable DB。
+
+## Working notes
+- 使用者確認投票題需要供學員選擇的選項，但不設標準答案。
+- 現有 backend 純函式 `validateQuestionInput` 和 DTO 明確拒絕 VOTE options；既有 DB 存取透過 question_option 表，規劃不需 schema change。
+- Backend repo 有多處既存未提交變更；只碰必要題型 rules / DTO / tests，不重置或改動其他變更。
+
+## Results
+- Frontend：投票題可輸入至少 2 個選項；無正解控件，payload 每個選項明確送 `isCorrect: false`；開放式文字仍不提供選項。新增新增／編輯投票題回歸測試。
+- Backend：`validateQuestionInput` 接受 VOTE 至少兩個非空、不重複選項，拒絕任一 `isCorrect: true`；OPEN_TEXT 仍拒絕選項。Swagger DTO 說明與 HTTP integration assertions 同步。
+- `npx vitest run test/question-sets-page.test.tsx`: PASS（16 tests）；`npm run typecheck` 與 `npm run lint:check`: PASS。
+- Backend `npx jest src/question-sets/question-type-rules.spec.ts --runInBand`: PASS（8 tests）；`npm run typecheck`、題型檔 scoped ESLint、`npm run openapi:export`、`npm run openapi:names:check`、`npm run openapi:client:check`: PASS。
+- 前端 `git diff --check` 及 backend 本次題型檔 scoped diff check：PASS。整個 backend working tree 的 diff check 仍指出既有 `tasks/todo.md:31` EOF 空白行；該檔為開始前已修改內容，本次未碰觸。
+- Backend DB integration 未執行：本次未建立全新隔離 disposable DB；integration assertion 已更新但尚未實際跑過。

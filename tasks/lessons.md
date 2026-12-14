@@ -20,3 +20,10 @@
 - **Detection signal:** A large deletion count in `git diff --stat` after editing the task tracker.
 - **Prevention rule:** Read and preserve existing task history; append a new task section rather than replacing the file.
 - **Tripwire:** Before finishing a task-tracker edit, compare `git diff --stat` and confirm prior completed sections remain.
+
+## Verify product semantics before enforcing a backend mismatch
+
+- **Failure mode:** I treated the existing backend rule that VOTE rejects options as the intended product behavior, hid the poll choices, and considered the issue resolved even though the user expected voters to choose among options.
+- **Detection signal:** A user-facing screenshot or workflow suggests a domain behavior that conflicts with current DTO/rules; silently choosing the existing contract can remove essential UI functionality.
+- **Prevention rule:** Trace the behavior across product requirements, frontend, backend rules, and consumer flows. When a domain term such as “vote” implies selectable options but contracts disagree, ask one focused question and align the agreed contract across layers instead of only mirroring the current implementation.
+- **Tripwire:** For question-type changes, search the M05 requirements and M08 answer-submission rules alongside backend validators, DTOs, and frontend payload tests before deciding whether options are allowed.

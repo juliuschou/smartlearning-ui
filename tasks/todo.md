@@ -1,3 +1,19 @@
+# Task: 同步 Activities API 與後端 OpenAPI 契約（2026-12-15）
+
+## Acceptance criteria
+- [x] 依 live backend `http://localhost:3000/openapi.json`（版本 0.0.1，2026-12-15 取得）新增 11 個 `/activities` endpoint 封裝，型別對齊 `ActivityResponseDto`／`ActivityDetailResponseDto`／`CreateActivityDto`／`UpdateActivitySettingsDto`／`RebuildGroupingDto`／`JoinInformationResponseDto`。
+- [x] 變更操作沿用共用 client 的 CSRF 行為；建立活動與 join-information 提供 `Idempotency-Key`。
+- [x] 以 fetch mock 測試 request shape、204 拆封與錯誤傳遞；無需啟動後端（另有 live spec 對照）。
+- [x] 更新 `docs/api-collaboration.md` 的前端現況說明。
+
+## Checklist
+- [x] 新增 `lib/api/activities.ts` 與 `test/activities-api.test.ts`。
+- [x] 目標測試、全套測試、typecheck、lint、`git diff --check`。
+
+## Results
+- `npx vitest run test/activities-api.test.ts`：PASS（7 項）；`npx vitest run`：PASS（16 檔／140 項）。`npm run typecheck`、`npm run lint:check`：PASS。
+- 活動管理頁面尚未接入此封裝；未以前端測試宣稱後端權限或分組一致性已驗收。
+
 # Task: 同步 Roles API 與後端 OpenAPI 契約
 
 ## Acceptance criteria
@@ -286,3 +302,19 @@
 - Backend `npx jest src/question-sets/question-type-rules.spec.ts --runInBand`: PASS（8 tests）；`npm run typecheck`、題型檔 scoped ESLint、`npm run openapi:export`、`npm run openapi:names:check`、`npm run openapi:client:check`: PASS。
 - 前端 `git diff --check` 及 backend 本次題型檔 scoped diff check：PASS。整個 backend working tree 的 diff check 仍指出既有 `tasks/todo.md:31` EOF 空白行；該檔為開始前已修改內容，本次未碰觸。
 - Backend DB integration 未執行：本次未建立全新隔離 disposable DB；integration assertion 已更新但尚未實際跑過。
+
+# Task: M06 教學活動管理前端頁面（2026-12-15）
+
+## Acceptance criteria
+- [x] 新增 `app/admin/activities/page.tsx`：活動清單（狀態篩選、分頁 20／上限 100、建立時間新到舊由後端排序）、建立活動（名稱必填、日期／主辦單位選填、選用本人題庫、附 Idempotency-Key）、模式設定（相容組合驗證）、TEAM 分組參數（條件顯示）、分組確認／解鎖重建、加入資訊（建立／輪替／撤銷）、開始／結束活動（結束不可恢復、重複結束冪等）。
+- [x] 建立時不指定 grouping／leaderboard（CreateActivityDto 不含此欄位；預設 INDIVIDUAL+NONE 由後端套用），建立後如需變更走 PATCH /settings。
+- [x] admin-shell 導覽加入「教學活動管理」（M06_READ）；按鈕顯示不以為安全邊界。
+- [x] `test/activities-page.test.tsx`：request 互動、相容性驗證、錯誤處理與未登入導向登入頁。
+- [x] 驗證：vitest 測試、typecheck、lint；更新 docs/api-collaboration.md。
+
+## Results
+- 新增 `app/admin/activities/page.tsx`：清單（狀態篩選／分頁 20／上限 100）、建立活動（名稱必填、題庫必選、附 Idempotency-Key；建立成功提示預設模式）、活動設定（模式相容性本地檢查 `isCompatibleMode`，409 錯誤碼對應訊息）、TEAM 條件分組參數與 confirm／unlock-rebuild、加入資訊建立／輪替／撤銷、start／end（結束附確認、提示冪等）。
+- 導覽：`app/admin/admin-shell.tsx` 加入「教學活動管理」（M06_READ）。M06_WRITE 停用時僅顯示檢視；按鈕顯示不以為安全邊界。
+- 測試：`test/activities-page.test.tsx` 14 項（相容性規則、建立附 Idempotency-Key、本地驗證不發請求、MODE_LOCKED 409、開始／結束確認、加入資訊整組輪替／撤銷、403／未登入處理）。
+- 驗證：`npx vitest run` PASS（17 檔／154 項）；`npm run typecheck`、`npm run lint:check` PASS。
+- 範圍限制：`CreateActivityDto` 未含暱稱／匿名／計分／分組參數欄位，該等設定未在此頁呈現；unlock-rebuild 未傳自訂隊名（依 API 選填欄位走後端既有安排）；M07 控制台與 M09 報表不在本頁（僅清單入口未提供連結，因模組未實作）。不宣稱後端權限／併發／快照不可變已由前端驗收。

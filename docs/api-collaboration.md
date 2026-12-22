@@ -4,7 +4,7 @@
 
 這份文件說明前端與後端如何一起確認、記錄、實作及驗收 API 的新增與變更。流程以人工討論和審查為主；目前不包含自動產生 API 說明、程式碼或同步工作的工具。
 
-本專案前端已有共用 API 呼叫工具，但目前沒有在這個倉庫找到已確認的後端 API 說明或功能端點。因此，以下流程是協作約定的建議；實際負責人、規格存放位置和版本編號方式，請由團隊確認後採用。
+本專案前端已有共用 API 呼叫工具；配對的 NestJS backend 以 Swagger decorators 動態產生 OpenAPI，權威規格位於 backend `/openapi.json`／`docs/openapi.md`。以下流程仍是協作約定；版本編號及負責人由團隊確認。
 
 ## 分工原則
 
@@ -91,9 +91,15 @@ API 說明應有一個雙方都找得到的權威版本。若說明存放在後�
 
 以下是目前前端程式的實作情況，可作為協商 API 說明時的參考；除非前後端已確認，不能只因前端如此實作，就視為後端已承諾相同規格。
 
-- `lib/api/client.ts` 集中處理 HTTP 請求、登入 Cookie、變更資料時的 CSRF 標頭、錯誤整理及回覆資料拆封。
-- `lib/api/types.ts` 定義前端目前使用的成功／錯誤回覆格式，包含 `data`、`error`、`meta.schemaVersion`、`meta.requestId` 等欄位。
-- `test/api-client.test.ts` 是共用請求工具的測試範例，不代表每個功能 API 都已經有測試。
+- `lib/api/client.ts` 集中處理 HTTP 請求、登入 Cookie、變更資料時的 CSRF 標頭、錯誤整理及回覆資料拆封。預設 base URL 是 backend origin（目前 auth controller 沒有 `/api/v1` 全域前綴）；部署或測試可用 `NEXT_PUBLIC_API_BASE` 覆寫。
+- 標準 API 回覆採 `data`、`error`、`meta.schemaVersion`、`meta.requestId` envelope；現有 Nest auth controller 回傳 raw JSON，因此需在 `apiRequest` 明確使用 `responseFormat: "plain"`，勿假設兩種 wire format 相同。
+- 前端 Auth endpoint 封裝位於 `lib/api/auth.ts`，涵蓋 backend OpenAPI 的 CSRF、登入、登出、Session 驗證、本人資料讀取／更新、密碼變更、忘記密碼請求、密碼重設、邀請啟用及更新後 Email 驗證操作。Auth 回覆為 raw JSON（登出／密碼變更／重設／邀請啟用／Email 驗證為 204），不使用標準 envelope；變更操作透過共用 client 傳送 `Origin` 與 `X-CSRF-Token`，session cookie 使用 `credentials: "include"`。Auth service 的變更操作會先呼叫 `/auth/csrf` 並將 token 傳給共用 client；因此不依賴前端 JavaScript 能讀取 backend host-only CSRF cookie。忘記密碼請求回覆不揭露帳號是否存在；實際寄送仍取決於 backend outbox migration 與部署設定。`GET /auth/login-session` 回覆已擴充為 `authenticated` 加上 Session 權限快照的 `roleCodes` 與 `permissionCodes`（backend controller 直接回傳每次呼叫皆重新驗證的快照）；`app/admin/admin-shell.tsx` 以該快照依 READ 權限（M02／M03／M04_READ）過濾管理端側邊選單，選單隱藏僅為 UX，頁面仍以後端 API 權限驗證為權威。
+- `lib/api/permissions.ts` 封裝 `GET /permissions`（可選 `moduleCategory`）、`GET /permissions/roles/{roleCode}` 與 `PUT /permissions/roles/{roleCode}`；權限更新的 `permissionCodes` 是完整目標集合，並沿用 CSRF 與 raw JSON 回覆處理。`app/admin/permissions/page.tsx` 已接入目錄查詢、角色映射編輯與完整集合替換；頁面行為追溯見 `docs/M04-acceptance-checklist.md`。
+- `test/api-client.test.ts` 驗證共用傳輸行為；`test/auth-api.test.ts` 驗證 Auth service endpoint 與 request shape；`test/roles-api.test.ts` 驗證 Roles service 的三個操作（清單、明細、狀態維護）；`test/permissions-api.test.ts` 驗證權限 API；`test/permissions-page.test.tsx` 驗證 M04 頁面流程。前端頁面及 mock 測試不代表後端已驗證 M04 權限強制、交易原子性、最後管理者併發保護、Session 權限快照或跨模組資源範圍規則。其他功能 API 仍須各自補足適合的 service／呼叫測試。
+- Roles 封裝位於 `lib/api/roles.ts`，對齊 backend OpenAPI 的 `GET /roles`、`GET /roles/{roleCode}` 與 `PATCH /roles/{roleCode}/status`；回覆為 raw JSON。V1 僅提供固定系統角色（`SYSTEM_ADMIN`、`TEACHER`）的清單／明細／啟用停用；角色代碼、名稱及描述為唯讀，backend 以 `PUT`／`DELETE` 405 表述，前端未封裝這兩個不可用操作。狀態維護屬變更操作，先呼叫 `/auth/csrf` 取得 token 再送 `PATCH`；需登入 Session 且具 `M02_WRITE` 權限（讀取需 `M02_READ`），403／409（違反停用規則）等錯誤由呼叫端處理。
+- M03 老師帳號 API 封裝位於 `lib/api/accounts.ts`，包含 `GET /teachers`（search/status/page/limit/sortBy/sortDirection）、`GET /teachers/{accountId}`、`POST /teachers`、`PATCH /teachers/{accountId}`、`PATCH /teachers/{accountId}/roles`、重新啟用、重發邀請、密碼重設，以及新增的 `POST /teachers/{accountId}/disable`、`GET /teachers/{accountId}/activities`、`POST /teachers/batch`。新增端點與後端 controller/DTO 對齊；本次 backend OpenAPI 匯出、名稱檢查及 client 型別生成檢查均通過。教師管理端點回傳 raw JSON；變更呼叫先取得 `/auth/csrf` token。基本資料 PATCH 需附明細 `updatedAt` 作 `expectedUpdatedAt` 樂觀鎖。`roleCodes` 是完整目標集合（非增量），V1 僅接受 `SYSTEM_ADMIN`／`TEACHER`；後端另驗證權限、帳號/角色狀態、最後有效管理者及自我升權等條件。批次需提供唯一 `Idempotency-Key`；邀請/密碼重設提示不代表郵件已送達或密碼已變更。前端已接入單筆停用及活動彙總 API，批次 UI 尚未完成。M07 控制/作答 handlers 缺失，因此不能宣稱終止活動後已端到端阻止後續控制/作答。前端不維護 OpenAPI 副本。
+- 題庫 API 封裝位於 `lib/api/question-sets.ts`，對齊 backend OpenAPI 的 12 個 `/question-sets` endpoint：清單（`search`/`topic`/`tag`/`deleted`/`page`/`limit`/`sortBy`/`sortDirection`）、明細、建立、PATCH 更新、DELETE 軟刪除、restore、copy、PUT 完整標籤集合、新增／整題取代／刪除題目。回覆為 raw JSON，明細與摘要共用 `QuestionSetDetail`／`QuestionSetSummary` 型別；變更操作先取得 `/auth/csrf` token。`tags` 與 `roleCodes` 同為完整集合（原子重設）；選項規則（單選／多選／投票至少 2 個非空且不重複選項；投票不設正解；開放式文字不提供選項）由後端驗證。`/admin/question-sets` 頁面已接入全部 12 個端點（清單搜尋／篩選／排序／分頁、建立、軟刪除／復原／複製、標籤完整集合、題目 CRUD），頁面行為追溯見 `docs/M05-acceptance-checklist.md`；service 封裝測試為 `test/question-sets-api.test.ts`，頁面測試為 `test/question-sets-page.test.tsx`。
+- 教學活動 API 封裝位於 `lib/api/activities.ts`，對齊 backend OpenAPI 的 11 個 `/activities` endpoint：清單（`page`/`limit`/`status`）、明細、建立（`POST /activities`，需 `Idempotency-Key`）、start／end、PATCH settings、grouping confirm 及 unlock-rebuild（TEAM 重建需 2 至 10 個不重複隊名）、join-information 建立／輪替（需 `Idempotency-Key`）與 revoke。回覆為 raw JSON（revoke 為 204 無內容）；變更操作先取得 `/auth/csrf` token。清單／明細／start／end／settings／grouping 回覆共用 `ActivityDetail`／`Activity` 型別（明細另含可為 null 的 `joinInformation`）。所有操作需登入 Session（`sl_session`）；權限由後端驗證。service 封裝測試為 `test/activities-api.test.ts`，頁面測試為 `test/activities-page.test.tsx`。`app/admin/activities` 頁面已接入清單（狀態篩選／分頁）、建立（選用本人題庫＋`Idempotency-Key`；模式欄位不在 `CreateActivityDto`，預設 INDIVIDUAL+NONE 由後端套用）、start／end、PATCH settings（模式相容性前端先行本地檢查，後端仍為權威）、grouping confirm／unlock-rebuild、join-information 建立／輪替／撤銷；`CreateActivityDto` 未提供暱稱／匿名／計分選項欄位，因此頁面未呈現該等設定。前端不做 PIN 唯一性、模式鎖定或併發驗證，一律以後端 409／錯誤契約為準。
 
 如需調整共用請求工具的行為，應另外確認對其他 API 呼叫的影響；單一功能的資料欄位變動通常應在該功能的型別與呼叫處理，不要因此不必要地改動共用工具。
 
